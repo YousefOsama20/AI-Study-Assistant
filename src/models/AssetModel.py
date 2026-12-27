@@ -1,7 +1,6 @@
 from .BaseDataModel import BaseDataModel
 from .db_schemes import Asset
 from .enums.DataBaseEnum import DataBaseEnum
-from bson.objectid import ObjectId
 from sqlalchemy.future import select
 
 class AssetModel(BaseDataModel):
@@ -20,8 +19,6 @@ class AssetModel(BaseDataModel):
         async with self.db_client() as session:
             async with session.begin():
                 session.add(asset)
-            await session.commit()
-            await session.refresh(asset)
         return asset
 
     async def get_all_project_assets(self, asset_project_id: str, asset_type: str):

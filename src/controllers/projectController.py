@@ -13,9 +13,6 @@ class projectController(BassController):
             str(project_id)
         )
 
-        if not os.path.exists(project_dir):
-            os.makedirs(project_dir)
+        os.makedirs(project_dir, exist_ok=True)
 
         return project_dir
-
-    

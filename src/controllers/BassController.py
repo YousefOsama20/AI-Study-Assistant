@@ -9,14 +9,9 @@ class BassController:
         self.app_setting = get_settings()
         
         self.base_dir = os.path.dirname( os.path.dirname(__file__) )
-        self.files_dir = os.path.join(
-            self.base_dir,
-            "assets/files"
-        )
-        self.database_dir = os.path.join(
-            self.base_dir,
-            "assets/database"
-        )
+        data_dir = self.app_setting.AISTUDY_DATA_DIR or os.path.join(self.base_dir, "assets")
+        self.files_dir = os.path.join(data_dir, "files")
+        self.database_dir = os.path.join(data_dir, "database")
 
     def generate_random_string(self, length: int = 8) -> str:
         return ''.join(random.choices(string.ascii_letters + string.digits, k=length))
@@ -25,8 +20,6 @@ class BassController:
 
         database_path = os.path.join(self.database_dir, db_name)
 
-        if not os.path.exists(database_path):
-            os.makedirs(database_path)
+        os.makedirs(database_path, exist_ok=True)
 
         return database_path
-        

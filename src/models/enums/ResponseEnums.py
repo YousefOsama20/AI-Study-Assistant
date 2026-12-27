@@ -4,6 +4,11 @@ class ResponseSignal(Enum):
 
     FILE_VALIDATED_SUCCESS = "file_validate_successfully"
     FILE_TYPE_NOT_SUPPORTED = "file_type_not_supported"
+    FILE_TYPE_MISMATCH = "file_type_mismatch"
+    FILE_PASSWORD_PROTECTED = "file_password_protected"
+    FILE_CORRUPTED = "file_corrupted"
+    FILE_EMPTY = "file_empty"
+    OCR_UNAVAILABLE = "ocr_unavailable"
     FILE_SIZE_EXCEEDED = "file_size_exceeded"
     FILE_UPLOAD_SUCCESS = "file_upload_success"
     FILE_UPLOAD_FAILED = "file_upload_failed"
@@ -19,4 +24,3 @@ class ResponseSignal(Enum):
     VECTORDB_SEARCH_SUCCESS = "vectordb_search_success"
     RAG_ANSWER_ERROR = "rag_answer_error"
     RAG_ANSWER_SUCCESS = "rag_answer_success"
-    

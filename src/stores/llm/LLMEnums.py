@@ -22,6 +22,7 @@ class CohereEnums(Enum):
     DOCUMENT = "search_document"
     
 class GeminiEnums(Enum):
+    MODEL = "model"
     SYSTEM = "system"
     USER = "user"
     ASSISTANT = "assistant"

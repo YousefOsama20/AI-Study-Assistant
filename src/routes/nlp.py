@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, status, Request
+from fastapi import APIRouter, HTTPException, status, Request
 from fastapi.responses import JSONResponse
 from routes.schemes.nlp import PushRequest, SearchRequest
 from models.ProjectModels import ProjectModel
@@ -16,7 +16,9 @@ nlp_router = APIRouter(
 )
 
 @nlp_router.post("/index/push/{project_id}")
-async def index_project(request: Request, project_id: int, puch_request:PushRequest):
+async def index_project(request: Request, project_id: int, push_request: PushRequest):
+    if request.app.embedding_client is None:
+        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     
     project_model = await ProjectModel.create_instance(
         db_client = request.app.db_client
@@ -45,27 +47,19 @@ async def index_project(request: Request, project_id: int, puch_request:PushRequ
         template_parser = request.app.template_parser,
     )
 
-    has_records =True
     page_no = 1
     inserted_items_count = 0
-    idx = 0
-
-    while has_records == True:
+    while True:
         page_chunks = await chunk_model.get_poject_chunks(project_id=project.project_id, page_no=page_no)
-        if len(page_chunks):
-            page_no += 1
-        
-        if not page_chunks or len(page_chunks) == 0:
-            has_records = False
+        if not page_chunks:
             break
 
-        chunks_ids = list(range(idx, idx + len(page_chunks)))
-        idx += len(page_chunks)
+        chunks_ids = list(range(inserted_items_count, inserted_items_count + len(page_chunks)))
         
         is_inserted = nlp_controller.index_into_vector_db(
             project=project,
             chunks=page_chunks,
-            do_reset=puch_request.do_reset,
+            do_reset=bool(push_request.do_reset) and page_no == 1,
             chunk_ids=chunks_ids
         )
         if not is_inserted:
@@ -77,6 +71,7 @@ async def index_project(request: Request, project_id: int, puch_request:PushRequ
                 }
             )
         inserted_items_count += len(page_chunks)
+        page_no += 1
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
@@ -116,6 +111,8 @@ async def get_project_index_info(request: Request, project_id: int):
 
 @nlp_router.post("/index/search/{project_id}")
 async def search_index(request: Request, project_id: int, search_request: SearchRequest):
+    if request.app.embedding_client is None:
+        raise HTTPException(status_code=503, detail="Embedding provider is not configured")
     
     project_model = await ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -154,6 +151,8 @@ async def search_index(request: Request, project_id: int, search_request: Search
 
 @nlp_router.post("/index/answer/{project_id}")
 async def answer_rag(request: Request, project_id: int, search_request: SearchRequest):
+    if request.app.embedding_client is None or request.app.generation_client is None:
+        raise HTTPException(status_code=503, detail="Embedding and generation providers are required")
     
     project_model = await ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -191,4 +190,3 @@ async def answer_rag(request: Request, project_id: int, search_request: SearchRe
             "chat_history": chat_history,
         }
     )
- 

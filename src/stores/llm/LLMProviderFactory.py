@@ -7,6 +7,9 @@ class LLMProviderFactory:
         self.config = config
 
     def create(self, provider: str):
+        if not getattr(self.config, f"{provider}_API_KEY", None):
+            return None
+
         if provider == LLMEnums.OPENAI.value:
             return OpenAIProvider(
                 api_key = self.config.OPENAI_API_KEY,
@@ -33,4 +36,3 @@ class LLMProviderFactory:
             )
 
         return None
-        

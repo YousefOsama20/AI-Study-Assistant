@@ -38,7 +38,7 @@ class NLPController(BassController):
             json.dumps(collection_info, default=lambda x: x.__dict__)
         )
 
-    def index_into_vector_db(self, project: Project, chunks: List[data_chunk],
+    def index_into_vector_db(self, project: Project, chunks: List[DataChunk],
                                     chunk_ids: List[int],
                                     do_reset : bool = False):
         # step1: get collection name
@@ -56,6 +56,9 @@ class NLPController(BassController):
             for text in texts
         ]
 
+        if any(not vector or len(vector) != self.embedding_client.embedding_size for vector in vectors):
+            return False
+
         # step3: create collection if not exists
         _ = self.vectordb_client.create_collection(
             collection_name=collection_name,
@@ -64,7 +67,7 @@ class NLPController(BassController):
         )
         
         # step4: insert into vector db
-        _ = self.vectordb_client.insert_many(
+        return self.vectordb_client.insert_many(
             collection_name=collection_name,
             texts=texts,
             vectors=vectors,
@@ -72,12 +75,10 @@ class NLPController(BassController):
             record_ids=chunk_ids,
         )
 
-        return True
-
     def search_vector_db_collection(self, project: Project, text: str, limit: int = 10):
 
         # step1: get collection name
-        collection_name = self.create_collection_name(project_id=project.project_id)
+        collection_name = self.create_collection_name(project.project_id)
 
         # step2: get text embedding vector
         vector = self.embedding_client.embed_text(text=text, 

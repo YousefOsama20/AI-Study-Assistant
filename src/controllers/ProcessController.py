@@ -1,9 +1,8 @@
 from .BassController import BassController
 from .projectController import projectController
-import os
-from langchain_community.document_loaders import TextLoader
-from langchain_community.document_loaders import PyMuPDFLoader
-from models import ProcessingEnum
+from pathlib import Path
+
+from services.document_processing.ParserFactory import get_parser
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 class ProcessController(BassController):
@@ -13,25 +12,11 @@ class ProcessController(BassController):
         self.project_id = project_id
         self.project_path = projectController().get_project_path(project_id)
 
-    def get_file_extension(self,file_id: str):
-
-        return os.path.splitext(file_id)[-1]
-
     def get_file_loader(self, file_id: str):
-
-        file_extension = self.get_file_extension(file_id=file_id)
-        file_path = os.path.join(self.project_path, file_id)
-
-        if not os.path.exists(file_path):
+        path = Path(self.project_path) / file_id
+        if path.name != file_id or not path.is_file():
             return None
-
-        if file_extension == ProcessingEnum.TXT.value:
-            return TextLoader(file_path, encoding="utf-8")
-
-        if file_extension == ProcessingEnum.PDF.value:
-            return PyMuPDFLoader(file_path)
-
-        return None
+        return get_parser(str(path))
 
     def get_file_content(self, file_id: str):
 
