@@ -34,3 +34,9 @@ class DataChunk(SQLAlchemyBase):
 class RetrievedDocument(BaseModel):
     text: str
     score: float
+    title: str | None = None
+    asset_id: int | None = None
+    file_id: str | None = None
+    page_number: int | None = None
+    image_ids: list[str] = []
+    placement_ids: list[str] = []

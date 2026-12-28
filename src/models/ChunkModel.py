@@ -1,8 +1,8 @@
 from .BaseDataModel import BaseDataModel
-from .db_schemes import DataChunk
-from .enums.DataBaseEnum import DataBaseEnum
+from .db_schemes import Asset, DataChunk
+from services.document_processing.Jobs import JobInterrupted, load_job, set_job, verify_attempt
 from sqlalchemy.future import select
-from sqlalchemy import func, delete
+from sqlalchemy import delete
 
 class ChunkModel(BaseDataModel):
     def __init__(self, db_client: object):
@@ -33,16 +33,34 @@ class ChunkModel(BaseDataModel):
 
 
     async def insert_many_chunks(self, chunks: list, batch_size: int = 100,
-                                 reset_project_id: int | None = None):
+                                 reset_project_id: int | None = None,
+                                 image_manifests: dict[int, str] | None = None, job=None):
 
         async with self.db_client() as session:
             async with session.begin():
+                # Publish each immutable manifest with its chunks, including textless PDFs.
+                for asset_id, manifest in sorted((image_manifests or {}).items()):
+                    asset = await session.get(Asset, asset_id, with_for_update=True)
+                    if asset is None:
+                        raise ValueError("Document disappeared during processing")
+                    current = load_job(asset)
+                    if job:
+                        verify_attempt(asset, job)
+                        set_job(asset, job)
+                    elif current and current.active:
+                        raise JobInterrupted()
+                    elif current:
+                        asset.asset_config = {k: v for k, v in asset.asset_config.items() if k != "job"}
+                    asset.asset_config = {**(asset.asset_config or {}), "image_manifest": manifest}
                 if reset_project_id is not None:
                     await session.execute(delete(DataChunk).where(DataChunk.chunk_project_id == reset_project_id))
+                elif image_manifests:
+                    await session.execute(delete(DataChunk).where(
+                        DataChunk.chunk_asset_id.in_(list(image_manifests))
+                    ))
                 for i in range(0, len(chunks), batch_size):
                     batch = chunks[i:i+batch_size]
                     session.add_all(batch)
-            await session.commit()
         return len(chunks)
         
     async def delete_chunks_by_project_id(self, project_id: int):

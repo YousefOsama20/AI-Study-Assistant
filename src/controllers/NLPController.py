@@ -1,8 +1,7 @@
 from .BassController import BassController
-from models.db_schemes import Project, DataChunk
+from models.db_schemes import Project
 from stores.llm.LLMEnums import DocumentTypeEnum
-from typing import List
-import json
+import re
 
 class NLPController(BassController):
 
@@ -34,46 +33,7 @@ class NLPController(BassController):
         collection_name = self.create_collection_name(project.project_id)
         collection_info= self.vectordb_client.get_collection_info(collection_name=collection_name)
 
-        return json.loads(
-            json.dumps(collection_info, default=lambda x: x.__dict__)
-        )
-
-    def index_into_vector_db(self, project: Project, chunks: List[DataChunk],
-                                    chunk_ids: List[int],
-                                    do_reset : bool = False):
-        # step1: get collection name
-        collection_name = self.create_collection_name(project.project_id)
-
-        # step2: manage items
-        texts = [ c.chunk_text for c in chunks]
-        metadata = [c.chunk_metadata for c in chunks]
-
-        vectors = [
-            self.embedding_client.embed_text(
-                text=text, 
-                document_type=DocumentTypeEnum.DOCUMENT.value
-            )
-            for text in texts
-        ]
-
-        if any(not vector or len(vector) != self.embedding_client.embedding_size for vector in vectors):
-            return False
-
-        # step3: create collection if not exists
-        _ = self.vectordb_client.create_collection(
-            collection_name=collection_name,
-            embedding_size=self.embedding_client.embedding_size,
-            do_reset=do_reset
-        )
-        
-        # step4: insert into vector db
-        return self.vectordb_client.insert_many(
-            collection_name=collection_name,
-            texts=texts,
-            vectors=vectors,
-            metadata=metadata,
-            record_ids=chunk_ids,
-        )
+        return collection_info.model_dump(mode="json")
 
     def search_vector_db_collection(self, project: Project, text: str, limit: int = 10):
 
@@ -101,8 +61,6 @@ class NLPController(BassController):
     
     def answer_rag_question(self, project: Project, query: str, limit: int = 10):
         
-        answer, full_prompt, chat_history = None, None, None
-
         # step1: retrieve related documents
         retrieved_documents = self.search_vector_db_collection(
             project=project,
@@ -110,8 +68,11 @@ class NLPController(BassController):
             limit=limit,
         )
 
-        if not retrieved_documents or len(retrieved_documents) == 0:
-            return answer, full_prompt, chat_history
+        return self.answer_from_documents(query, retrieved_documents)
+
+    def answer_from_documents(self, query, retrieved_documents):
+        if not retrieved_documents:
+            return None, None, None
         
         # step2: Construct LLM prompt
         system_prompt = self.template_parser.get("rag", "system_prompt")
@@ -119,6 +80,8 @@ class NLPController(BassController):
         documents_prompts = "\n".join([
             self.template_parser.get("rag", "document_prompt", {
                     "doc_num": idx + 1,
+                    "title": doc.title or doc.file_id or "?",
+                    "page_number": doc.page_number or "?",
                     "chunk_text": self.generation_client.process_text(doc.text),
             })
             for idx, doc in enumerate(retrieved_documents)
@@ -147,4 +110,11 @@ class NLPController(BassController):
             chat_history=chat_history
         )
 
+        if answer:
+            # Citation numbers refer only to this request's ordered excerpts.
+            def validate(match):
+                number = int(match[1])
+                return f"[{number}]" if 1 <= number <= len(retrieved_documents) else ""
+
+            answer = re.sub(r"\[(\d{1,9})\]", validate, answer).strip()
         return answer, full_prompt, chat_history

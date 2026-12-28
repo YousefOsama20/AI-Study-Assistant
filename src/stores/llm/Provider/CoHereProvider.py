@@ -54,7 +54,7 @@ class CoHereProvider(LLMInterface):
 
         response = self.client.chat(
             model = self.generation_model_id,
-            messages = [*chat_history, self.construct_prompt(self.process_text(prompt), "user")],
+            messages = [*chat_history, self.construct_prompt(prompt, "user")],
             max_tokens = max_output_tokens,
             temperature = temperature
         )

@@ -1,11 +1,16 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from controllers.BassController import BassController
 from helpers.config import get_settings
 from routes import base, data, nlp
+from services.document_processing.PDFImages import clean_staging
+from services.document_processing.ProjectIndex import ProjectIndex
+from services.document_processing.Worker import ImportWorker
 from services.ocr.providers.TesseractProvider import TesseractProvider
 from stores.llm.LLMProviderFactory import LLMProviderFactory
 from stores.llm.templates.template_perser import TemplateParser
@@ -32,8 +37,16 @@ async def lifespan(app: FastAPI):
         if app.embedding_client:
             app.embedding_client.set_embedding_model(settings.EMBEDDING_MODEL_ID, settings.EMBEDDING_MODEL_SIZE)
         app.vectordb_client.connect()
+        await asyncio.to_thread(clean_staging, BassController().files_dir)
         app.template_parser = TemplateParser(settings.PRIMARY_LANG, settings.DEFAULT_LANG)
-        yield
+        app.index = ProjectIndex(app)
+        app.imports = ImportWorker(app)
+        task = asyncio.create_task(app.imports.run())
+        try:
+            yield
+        finally:
+            app.imports.stop()
+            await task
     finally:
         app.vectordb_client.disconnect()
         await app.db_engine.dispose()

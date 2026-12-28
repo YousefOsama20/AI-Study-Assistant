@@ -5,6 +5,7 @@ from string import Template
 #### System ####
 
 system_prompt = Template("\n".join([
+    "اذكر رقم المقتطف الداعم بعد كل معلومة، مثل [1] [2]. استخدم أرقام المقتطفات المرفقة فقط.",
     "أنت مساعد لتوليد رد للمستخدم.",
     "ستحصل على مجموعة من المستندات المرتبطة باستفسار المستخدم.",
     "عليك توليد رد بناءً على المستندات المقدمة.",
@@ -18,7 +19,7 @@ system_prompt = Template("\n".join([
 #### Document ####
 document_prompt = Template(
     "\n".join([
-        "## المستند رقم: $doc_num",
+        "## [$doc_num] $title (صفحة $page_number)",
         "### المحتوى: $chunk_text",
     ])
 )

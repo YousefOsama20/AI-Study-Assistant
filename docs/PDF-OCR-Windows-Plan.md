@@ -61,9 +61,9 @@ The current defaults are 300 DPI, a 16-million-pixel budget, a 60-second OCR tim
 
 **Exit check** — Calling the existing process API for a text PDF, scan and mixed PDF reaches the new parser. The text PDF preserves its selectable text and the scan produces recognized text. The API reports a missing OCR engine clearly.
 
-## Phase 2 — Save images and recognize their text
+## Phase 2 — Save images and recognize their text (complete)
 
-The existing `load_pdf()` already extracts native text, records image boxes and runs OCR on a full page. Extend that page loop so the saved image and the recognized words share an identifier.
+**Verified in the Agent environment** — The parser saves image files and a per-document JSON manifest. PostgreSQL publishes its reference alongside the chunks. The images API returns page placements, raw OCR, word coordinates and previews. Search results include the file, page, image and placement IDs. A PostgreSQL and Qdrant integration check verified the links after processing a repeated screenshot twice. Tests cover inline images, transparency, rotation, tiled scans, duplicate text layers, blank pages and crop fallback.
 
 1. **Read each page once.** Preserve native text, blocks, tables, page number, rotation and dimensions. Enumerate displayed images with `page.get_image_info(xrefs=True)`. Record the page, placement order, bounding box and transform for each occurrence. [PyMuPDF page methods](https://pymupdf.readthedocs.io/en/latest/page.html)
 2. **Save actual image data.** Use `document.extract_image(xref)` for referenced images. Preserve the original format where possible and reconstruct transparency for previews. For inline images, match image blocks from the page dictionary. If extraction fails, save a rendered crop and label it as a crop. Keep the original PDF for verification. [PyMuPDF image extraction](https://pymupdf.readthedocs.io/en/latest/recipes-images.html)
@@ -81,14 +81,18 @@ The existing `load_pdf()` already extracts native text, records image boxes and 
 
 **Exit check** — A PDF with a typed paragraph and a screenshot containing a unique phrase returns both in search. Opening the screenshot shows its OCR result. A repeated logo has one stored image and the correct page links. A rotated scan displays highlights in the right positions.
 
-## Phase 3 — Make import automatic, recoverable and searchable
+## Phase 3 — Make import automatic, recoverable and searchable (complete)
+
+**Implemented** — Upload with `?auto_process=true` to queue an import. One local worker resumes unfinished jobs on startup. PostgreSQL stores the current job on each asset. Project-local SQLite checkpoints hold parsed PDF pages until publication. Retry reuses completed pages when the document and OCR settings match, then regenerates the embeddings. The page splitter preserves image and placement references. Optional NLP normalization remains deferred until it can preserve those references. See the [API and test instructions](../README.md#import-a-document-in-the-background).
+
+**Verified in the Agent environment** — The integration tests used disposable PostgreSQL databases, disk-backed Qdrant and deterministic OCR and model responses. A 52-page PDF returned first- and last-page search hits. A second import resumed after worker shutdown without parsing completed pages again. Reprocessing it twice left exactly one vector per committed chunk and preserved the first document. Tests also cover cancellation, retry, unavailable embeddings, OCR review, overlapping uploads and citation numbers. A separate automatic import used real Tesseract to retrieve an image-only phrase from a mixed PDF with a repeated screenshot.
 
 1. Add an opt-in automatic processing flag to the existing upload endpoint. WPF sets it on every import. Return the asset and job IDs immediately after saving the original. Keep the manual process endpoint for existing callers and reprocessing.
 2. Use one local background worker for PDF and OCR on the desktop. Reuse the checkpoint and locking logic in `services/document_processing/Jobs.py`. Supply the missing job schemas and reconcile `app_setting` versus `app_settings`, the missing `preprocessed` argument and the missing NLP settings. Use the existing page splitter first. Integrate the optional normalization pipeline after its evidence mapping passes tests.
 3. Persist progress per page. Record queued, processing, review needed, indexed, failed and cancelled states. Allow retry from the last completed page. Keep the previous successful document available during a retry. Publish new files and records as a version and clean up abandoned temporary files on restart.
 4. Store the original, extracted images and previews under the document's project directory. Save page text, image placements and OCR results once. Store only compact references in chunk metadata. Use one-based page numbers and retain support for existing chunks with older page metadata.
 5. Replace chunks for the affected asset in a transaction. Reserve full-project reset for an explicit project rebuild. Keep stable point IDs based on chunk UUIDs and remove stale vectors for that asset. Phase 0 verified a single reset and stable ordering across a 72-chunk rebuild.
-6. Extend search and answer responses with document title, page, excerpt and image reference. The current Qdrant reader returns only text and score. Carry the stored metadata through `RetrievedDocument`, `NLPController` and the API. Validate answer citations against the retrieved results.
+6. Add document titles to the source references from Phase 2. Carry them into answers with page numbers, excerpts and image references. Validate answer citations against the retrieved results.
 
 **Exit check** — Import a document with more than 50 chunks and more OCR pages than the old limit. Search the first and last pages. Restart halfway through a second import, resume it and reprocess a single file. Both documents remain searchable without duplicate chunks or stale results.
 
@@ -147,4 +151,4 @@ Create `build.ps1` at the repository root. Run it with `.\build.ps1` on the buil
 | Large PDF, interrupted job and repeated import | All pages are accounted for. Resume and retry preserve existing results and avoid duplicate records. |
 | Two projects containing similarly named files | Results, previews and deletion stay within the selected project. |
 
-**First implementation milestone** — Complete Phases 0–2 and demonstrate one mixed PDF through the existing API. Verify the saved image on disk, the native text and the OCR phrase in the stored chunks. This proves the integration before changing the desktop storage or interface.
+**Next milestone** — Phase 4 brings the library to a single PC with SQLite storage, offline keyword search and a local backend ready for WPF.

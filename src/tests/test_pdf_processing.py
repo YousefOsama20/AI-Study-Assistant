@@ -16,6 +16,7 @@ from models.ProjectModels import ProjectModel
 from models.schemas.ExtractedTable import ExtractedTable, TableCell
 from models.schemas.OCRBlock import OCRBlock
 from models.schemas.OCRResult import OCRResult
+from services.document_processing.Jobs import JobStore
 from services.document_processing.parsers.PDFParser import load_pdf
 from services.ocr.providers.TesseractProvider import TesseractProvider
 
@@ -37,6 +38,7 @@ def settings(monkeypatch, tmp_path):
 
 @pytest.fixture
 def library(monkeypatch):
+    monkeypatch.setattr(JobStore, "next_job", AsyncMock(return_value=None))
     assets, chunks = [], []
 
     async def create(asset):
@@ -44,10 +46,17 @@ def library(monkeypatch):
         assets.append(asset)
         return asset
 
-    async def insert(records, reset_project_id):
+    async def insert(records, reset_project_id, image_manifests):
+        for asset in assets:
+            if asset.asset_id in image_manifests:
+                asset.asset_config["image_manifest"] = image_manifests[asset.asset_id]
         chunks.extend(records)
         return len(records)
 
+    async def lookup(project_id, filename):
+        return next((a for a in assets if a.asset_project_id == project_id and a.asset_name == filename), None)
+
+    monkeypatch.setattr(AssetModel, "get_asset_record", AsyncMock(side_effect=lookup))
     monkeypatch.setattr(ProjectModel, "get_project_or_create_one", AsyncMock())
     monkeypatch.setattr(AssetModel, "create_asset", AsyncMock(side_effect=create))
     monkeypatch.setattr(AssetModel, "get_all_project_assets", AsyncMock(return_value=assets))
@@ -122,7 +131,7 @@ def test_each_page_reaches_ocr_and_coordinates_survive_json(tmp_path, monkeypatc
     monkeypatch.setenv("PDF_RENDER_DPI", "72")
     monkeypatch.setenv("IMAGE_PREPROCESSING_ENABLED", "false")
     monkeypatch.setattr(TesseractProvider, "recognize", lambda *args: [
-        OCRBlock("Example", [[10, 120], [90, 120], [90, 140], [10, 140]], 0.92, "line"),
+        OCRBlock("Example", [[10, 20], [90, 20], [90, 40], [10, 40]], 0.92, "line"),
     ])
     path = tmp_path / "multi.pdf"
     path.write_bytes(pdf_bytes(image="Example", pages=3))
@@ -182,3 +191,138 @@ def test_arabic_scan(library, tesseract):
     response = client.post("/api/v1/data/process/7", json={})
     assert response.json()["ocr_pages"] == 1
     assert chunks[0].chunk_text == phrase
+
+
+def test_placements_reuse_ocr_and_survive_api_round_trip(library, monkeypatch, tmp_path):
+    client, _, chunks = library
+    calls = []
+    monkeypatch.setenv("PDF_RENDER_DPI", "72")
+    monkeypatch.setenv("IMAGE_PREPROCESSING_ENABLED", "false")
+
+    def recognize(self, pixels, language):
+        calls.append(pixels.shape)
+        return [OCRBlock("IMAGE", [[2, 5], [62, 5], [62, 30], [2, 30]], 0.92, "line")]
+
+    monkeypatch.setattr(TesseractProvider, "recognize", recognize)
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=300, height=300)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 100, 50), False)
+        pix.clear_with(200)
+        page.insert_text((10, 30), "Before")
+        xref = page.insert_image((10, 50, 110, 100), pixmap=pix)
+        page.insert_text((10, 150), "Between")
+        page.insert_image((10, 180, 110, 230), xref=xref)
+        file_id = upload(client, pdf.tobytes()).json()["file_id"]
+
+    result = client.post("/api/v1/data/process/7", json={"file_id": file_id}).json()
+    assert result["image_count"] == 2 and result["unique_images"] == 1
+    assert calls == [(50, 100, 3)]
+    assert chunks[0].chunk_text == "Before\nIMAGE\nBetween\nIMAGE"
+    assert chunks[0].chunk_metadata["placement_ids"] == ["p1-i1", "p1-i2"]
+    url = f"/api/v1/data/images/7/{file_id}"
+    page = client.get(url).json()["pages"][0]
+    first, second = page["images"]
+    assert first["image_id"] == second["image_id"]
+    assert first["raw_text"] == second["raw_text"] == "IMAGE"
+    assert [word["bounding_box"][1] for word in page["ocr_blocks"]] == [55, 185]
+    assert len(list(tmp_path.rglob(first["file"]))) == 1
+    response = client.get(f"{url}/{first['image_id']}")
+    assert response.content == next(tmp_path.rglob(first["file"])).read_bytes()
+    assert client.get(f"/api/v1/data/images/8/{file_id}").status_code == 404
+    assert client.get(f"{url}/unknown").status_code == 404
+
+
+def test_inline_and_transparent_images_without_text(library, monkeypatch):
+    client, _, chunks = library
+    monkeypatch.setattr(TesseractProvider, "recognize", lambda *args: [])
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=300, height=300)
+        page.insert_text((10, 30), "Placeholder")
+        inline = b"q 50 0 0 50 50 150 cm BI /W 2 /H 2 /CS /RGB /BPC 8 ID "
+        pdf.update_stream(page.get_contents()[0], inline + b"\xff\x00\x00" * 4 + b" EI Q")
+        alpha = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 40, 40), True)
+        alpha.clear_with(120)
+        alpha.set_alpha(bytes([127]) * 1600)
+        page.insert_image((10, 10, 50, 50), pixmap=alpha)
+        pdf.new_page(width=100, height=100)
+        file_id = upload(client, pdf.tobytes()).json()["file_id"]
+    result = client.post("/api/v1/data/process/7", json={}).json()
+    assert result["image_count"] == 2
+    assert result["inserted_chunks"] == 0 and not chunks
+    url = f"/api/v1/data/images/7/{file_id}"
+    page, blank = client.get(url).json()["pages"]
+    assert blank["images"] == []
+    inline, transparent = page["images"]
+    assert inline["source"] == "inline" and inline["ocr_status"] == "empty"
+    response = client.get(f"{url}/{transparent['image_id']}")
+    assert pymupdf.Pixmap(response.content).alpha
+    original = client.get(f"{url}/{transparent['image_id']}?preview=false")
+    assert original.content != response.content
+
+
+def test_rotated_scan_maps_to_unrotated_coordinates(tmp_path, monkeypatch):
+    monkeypatch.setenv("PDF_RENDER_DPI", "72")
+    monkeypatch.setenv("IMAGE_PREPROCESSING_ENABLED", "false")
+    monkeypatch.setattr(TesseractProvider, "recognize", lambda *args: [
+        OCRBlock("Label", [[10, 30], [60, 30], [60, 50], [10, 50]], 0.45, "line")
+    ])
+    path = tmp_path / "rotated.pdf"
+    with pymupdf.open(stream=pdf_bytes(image="Label"), filetype="pdf") as pdf:
+        pdf[0].set_rotation(90)
+        pdf.save(path)
+    doc = load_pdf(str(path))[0]
+    assert doc.metadata["ocr_blocks"][0]["bounding_box"] == [30, 140, 50, 190]
+    assert doc.metadata["images"][0]["needs_ocr_review"]
+
+
+def test_native_layer_suppresses_only_overlapping_words(tmp_path, monkeypatch):
+    monkeypatch.setenv("PDF_RENDER_DPI", "72")
+    monkeypatch.setenv("IMAGE_PREPROCESSING_ENABLED", "false")
+    monkeypatch.setattr(TesseractProvider, "recognize", lambda *args: [
+        OCRBlock("Room", [[20, 30], [70, 30], [70, 50], [20, 50]], 0.95, "line"),
+        OCRBlock("Room", [[20, 65], [70, 65], [70, 85], [20, 85]], 0.95, "line"),
+    ])
+    path = tmp_path / "layered.pdf"
+    with pymupdf.open(stream=pdf_bytes(image="Room"), filetype="pdf") as pdf:
+        pdf[0].insert_text((20, 148), "Room!", fontsize=20, render_mode=3)
+        pdf.save(path)
+    doc = load_pdf(str(path))[0]
+    assert doc.page_content == "Room!\nRoom"
+    assert doc.metadata["images"][0]["raw_text"] == "Room\nRoom"
+
+
+def test_tiled_scan_links_a_crossing_word_to_both_images(tmp_path, monkeypatch):
+    monkeypatch.setenv("PDF_RENDER_DPI", "72")
+    monkeypatch.setenv("IMAGE_PREPROCESSING_ENABLED", "false")
+    calls = []
+
+    def recognize(self, pixels, language):
+        calls.append(pixels.shape)
+        return [OCRBlock("Across", [[60, 10], [140, 10], [140, 30], [60, 30]], 0.91, "line")]
+
+    monkeypatch.setattr(TesseractProvider, "recognize", recognize)
+    path = tmp_path / "tiles.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=200, height=100)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, (0, 0, 100, 100), False)
+        for x in (0, 100):
+            pix.clear_with(x + 100)
+            page.insert_image((x, 0, x + 100, 100), pixmap=pix)
+        pdf.save(path)
+    doc = load_pdf(str(path))[0]
+    assert calls == [(100, 200, 3)]
+    assert doc.page_content == "Across"
+    assert doc.metadata["ocr_blocks"][0]["placement_ids"] == ["p1-i1", "p1-i2"]
+
+
+def test_rendered_fallback_and_disabled_ocr(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCR_ENABLED", "false")
+    monkeypatch.setattr(pymupdf.Document, "extract_image", lambda *args: None)
+    path = tmp_path / "fallback.pdf"
+    path.write_bytes(pdf_bytes(native="Keep this", image="Figure"))
+    doc = load_pdf(str(path))[0]
+    placement = doc.metadata["images"][0]
+    assert placement["source"] == "crop"
+    assert placement["ocr_status"] == "disabled"
+    assert doc.page_content.strip() == "Keep this"
+    assert next(tmp_path.rglob(placement["file"])).read_bytes().startswith(b"\x89PNG")

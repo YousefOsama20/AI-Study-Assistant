@@ -57,8 +57,8 @@ def validate_payload(path: Path, content_type: str) -> None:
         OSError: If the initial size lookup fails.
 
     Notes:
-        Check signatures and structural integrity. Verify each image frame or inspect
-        PDF pages directly. Other supported formats also undergo parser validation.
+        Inspect PDF structure without rendering the pages. Verify each image
+        frame. Other supported formats also undergo parser validation.
     """
     extension = path.suffix.lower()
     if content_type not in MIME_TYPES.get(extension, set()):
@@ -82,8 +82,7 @@ def validate_payload(path: Path, content_type: str) -> None:
                     raise InvalidUpload(ResponseSignal.FILE_PASSWORD_PROTECTED.value)
                 if pdf.is_repaired or not len(pdf):
                     raise InvalidUpload(ResponseSignal.FILE_CORRUPTED.value)
-                for page in pdf:
-                    page.get_text()
+                # Parsing and OCR are checkpointed by the processing worker.
             return
         if extension in IMAGE_FORMATS:
             with Image.open(path) as image:

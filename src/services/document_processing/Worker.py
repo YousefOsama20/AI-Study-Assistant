@@ -1,29 +1,116 @@
-"""Celery worker entry point for Redis-backed processing."""
+"""Single local background worker tied to the FastAPI lifespan."""
 
-import os
+import asyncio
+import logging
+from pathlib import Path
 
-from celery import Celery
+from controllers.ProcessController import ProcessController
+from services.ocr.OCRService import OCRUnavailable
+from .Jobs import JobInterrupted, JobStore, PageCheckpoints, load_job
+from .ProjectIndex import embed_chunk
 
-from .Jobs import JobStore
-
-app = Celery("docnexus", broker=os.environ.get("DOCNEXUS_REDIS_URL", "redis://localhost:6379/0"))
-app.conf.update(task_ignore_result=True, task_acks_late=True, task_reject_on_worker_lost=True)
+logger = logging.getLogger("uvicorn.error")
 
 
-@app.task
-def process_job(project_id, job_id):
-    """Execute a persistent job from a Celery worker.
+class ImportWorker:
+    def __init__(self, app):
+        self.app = app
+        self.jobs = JobStore(app.db_client)
+        self.wake = asyncio.Event()
+        self.stopping = False
 
-    Args:
-        project_id: Project storage identifier.
-        job_id: Persistent job identifier.
+    async def run(self):
+        # Scan on startup and after every notification. Clear before querying so
+        # an upload committed during the query cannot be missed.
+        while not self.stopping:
+            self.wake.clear()
+            try:
+                asset = await self.jobs.next_job()
+                if asset is None:
+                    await self.wake.wait()
+                else:
+                    await self.process(asset)
+            except JobInterrupted:
+                continue
+            except Exception as error:
+                logger.warning("Import queue unavailable (%s). Retrying.", type(error).__name__)
+                try:
+                    await asyncio.wait_for(self.wake.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    pass
 
-    Raises:
-        FileNotFoundError: If the job is absent.
-        ValueError: If the project identifier is invalid.
-        sqlite3.Error: If job storage fails.
+    def stop(self):
+        self.stopping = True
+        self.wake.set()
 
-    Notes:
-        The job database holds the result and failure state.
-    """
-    JobStore(project_id).run(job_id)
+    async def process(self, asset):
+        job = load_job(asset)
+        controller = ProcessController(asset.asset_project_id)
+        loop = asyncio.get_running_loop()
+
+        def progress(completed, total):
+            if self.stopping:
+                raise JobInterrupted()
+            if job.total_pages == total and job.completed_pages == completed:
+                return
+            job.completed_pages, job.total_pages = completed, total
+            asyncio.run_coroutine_threadsafe(self.jobs.save(asset.asset_id, job), loop).result()
+
+        try:
+            loader = controller.get_file_loader(asset.asset_name)
+            if loader is None:
+                raise FileNotFoundError(asset.asset_name)
+            cache = await asyncio.to_thread(
+                PageCheckpoints, Path(loader.file_path), job.job_id, controller.app_setting, progress,
+            )
+            records, manifest, result = await asyncio.to_thread(controller.prepare_asset, asset, job, cache)
+            job.completed_pages = job.total_pages
+            job.result = result
+            job.status = "indexing"
+            await self.jobs.save(asset.asset_id, job)
+            vectors = []
+            if records:
+                client = self.app.embedding_client
+                if client is None:
+                    job.error = "embedding_provider_missing"
+                else:
+                    for record in records:
+                        if self.stopping:
+                            raise JobInterrupted()
+                        try:
+                            vector = await asyncio.to_thread(embed_chunk, client, record.chunk_text)
+                        except Exception as error:
+                            logger.warning("Embedding failed (%s)", type(error).__name__)
+                            job.error = "embedding_failed"
+                            break
+                        vectors.append(vector)
+                        job.embedded_chunks = len(vectors)
+                        await self.jobs.save(asset.asset_id, job)
+
+            if self.stopping:
+                raise JobInterrupted()
+            if job.error:
+                job.status = "awaiting_index"
+                # Keep a previous successful revision searchable while its replacement waits.
+                if (asset.asset_config or {}).get("image_manifest"):
+                    await self.jobs.save(asset.asset_id, job)
+                    return
+                vectors = []
+            elif result.review_pages:
+                job.status = "review_needed"
+            else:
+                job.status = "indexed" if records else "completed"
+            await self.app.index.publish(
+                asset.asset_project_id, records, {asset.asset_id: manifest}, job=job, vectors=vectors,
+            )
+        except JobInterrupted:
+            raise
+        except Exception as error:
+            logger.exception("Import failed for asset %s", asset.asset_id)
+            job.status = "failed"
+            job.error = "ocr_unavailable" if isinstance(error, OCRUnavailable) else "processing_failed"
+            await self.jobs.save(asset.asset_id, job)
+            return
+
+        if job.status != "awaiting_index":
+            await asyncio.to_thread(cache.clear)

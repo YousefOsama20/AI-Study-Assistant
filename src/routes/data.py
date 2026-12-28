@@ -1,20 +1,25 @@
+import json
 import logging
+import re
 from pathlib import Path
+from uuid import UUID
 
 import aiofiles
-from fastapi import APIRouter, Depends, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from controllers import DataController, ProcessController
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
 from models.AssetModel import AssetModel
-from models.ChunkModel import ChunkModel
 from models.ProjectModels import ProjectModel
-from models.db_schemes import Asset, DataChunk
+from models.db_schemes import Asset
+from models.schemas.ProcessingJob import ProcessingJob, ProcessingResult
 from models.enums.AssetTypeEnum import AssetTypeEnum
+from services.document_processing.Jobs import JobInterrupted, load_job
 from services.document_processing.UploadValidation import InvalidUpload, validate_payload
+from services.document_processing.PDFImages import image_directory
 from services.ocr.OCRService import OCRUnavailable
 from .schemes.data import ProcessRequest
 
@@ -28,6 +33,7 @@ def error_response(signal: str, status_code: int = 400, **details):
 
 @data_router.post("/upload/{project_id}")
 async def upload_data(request: Request, project_id: int, file: UploadFile,
+                      auto_process: bool = False,
                       app_settings: Settings = Depends(get_settings)):
     controller = DataController()
     valid, signal = controller.validate_uploaded_file(file)
@@ -54,12 +60,15 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
         projects = await ProjectModel.create_instance(request.app.db_client)
         await projects.get_project_or_create_one(project_id)
         assets = await AssetModel.create_instance(request.app.db_client)
+        config = {"file_path": str(path), "file_id": file_id, "original_name": file.filename}
+        if auto_process:
+            config["job"] = ProcessingJob().model_dump(mode="json")
         asset = await assets.create_asset(Asset(
             asset_project_id=project_id,
             asset_type=AssetTypeEnum.FILE.value,
             asset_name=file_id,
             asset_size=size,
-            asset_config={"file_path": str(path), "file_id": file_id, "original_name": file.filename},
+            asset_config=config,
         ))
         published = True
     except InvalidUpload as error:
@@ -71,7 +80,51 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
         if created and not published:
             path.unlink(missing_ok=True)
 
-    return {"signal": ResponseSignal.FILE_UPLOAD_SUCCESS.value, "file_id": file_id, "asset_id": asset.asset_id}
+    response = {"signal": ResponseSignal.FILE_UPLOAD_SUCCESS.value, "file_id": file_id, "asset_id": asset.asset_id}
+    if auto_process:
+        request.app.imports.wake.set()
+        return JSONResponse(status_code=202, content={**response, **config["job"]})
+    return response
+
+
+@data_router.post("/jobs/{project_id}", status_code=202)
+async def enqueue(request: Request, project_id: int, options: ProcessRequest):
+    if not options.file_id or options.do_reset:
+        raise HTTPException(422, "Specify one file_id for background processing")
+    result = await request.app.imports.jobs.enqueue(project_id, options)
+    if result is None:
+        raise HTTPException(404, "Document not found")
+    request.app.imports.wake.set()
+    return result
+
+
+async def _job(request, project_id, job_id, action=None):
+    result = await request.app.imports.jobs.find(project_id, job_id, action)
+    if result is None:
+        raise HTTPException(404, "Import job not found")
+    if action == "retry":
+        request.app.imports.wake.set()
+    return result
+
+
+@data_router.get("/jobs/{project_id}/{job_id}")
+async def job_status(request: Request, project_id: int, job_id: UUID):
+    return await _job(request, project_id, job_id)
+
+
+@data_router.get("/jobs/{project_id}")
+async def list_jobs(request: Request, project_id: int):
+    return {"jobs": await request.app.imports.jobs.list_jobs(project_id)}
+
+
+@data_router.post("/jobs/{project_id}/{job_id}/cancel")
+async def cancel_job(request: Request, project_id: int, job_id: UUID):
+    return await _job(request, project_id, job_id, "cancel")
+
+
+@data_router.post("/jobs/{project_id}/{job_id}/retry")
+async def retry_job(request: Request, project_id: int, job_id: UUID):
+    return await _job(request, project_id, job_id, "retry")
 
 
 @data_router.post("/process/{project_id}")
@@ -88,47 +141,62 @@ async def process_endpoint(request: Request, project_id: int, process_request: P
             return error_response(ResponseSignal.NO_FILES_ERROR.value)
 
     controller = ProcessController(project_id)
-    records = []
-    ocr_pages = 0
-    review_pages = 0
+    records, manifests = [], {}
+    totals = dict.fromkeys(ProcessingResult.model_fields, 0)
     for asset in files:
+        current = load_job(asset)
+        if current and current.active:
+            raise HTTPException(409, "A background import is active for this file")
         try:
-            documents = await run_in_threadpool(controller.get_file_content, asset.asset_name)
-            if not documents:
-                return error_response(ResponseSignal.FILE_PROCESS_FAILED.value, asset_id=asset.asset_id)
-            chunks = await run_in_threadpool(
-                controller.process_file_content, documents, asset.asset_name,
-                process_request.chunk_size, process_request.overlap_size,
-            )
+            chunks, manifest, result = await run_in_threadpool(controller.prepare_asset, asset, process_request)
         except OCRUnavailable as error:
             return error_response(ResponseSignal.OCR_UNAVAILABLE.value, 503, detail=str(error), asset_id=asset.asset_id)
         except (ValueError, OSError, RuntimeError):
             logger.exception("Failed to process asset %s", asset.asset_id)
             return error_response(ResponseSignal.FILE_PROCESS_FAILED.value, asset_id=asset.asset_id)
-
-        if not chunks:
-            return error_response(ResponseSignal.FILE_PROCESS_FAILED.value, asset_id=asset.asset_id)
-        ocr_pages += sum(doc.metadata.get("ocr_status") in {"ok", "review", "empty"} for doc in documents)
-        review_pages += sum(bool(doc.metadata.get("needs_ocr_review")) for doc in documents)
-        records.extend(
-            DataChunk(
-                chunk_text=chunk.page_content,
-                chunk_metadata=chunk.metadata,
-                chunk_order=index,
-                chunk_project_id=project_id,
-                chunk_asset_id=asset.asset_id,
-            )
-            for index, chunk in enumerate(chunks, start=1)
+        records.extend(chunks)
+        manifests[asset.asset_id] = manifest
+        for key, count in result.model_dump().items():
+            totals[key] += count
+    try:
+        await request.app.index.publish(
+            project_id, records, manifests, reset=process_request.do_reset and not process_request.file_id,
         )
+    except JobInterrupted:
+        raise HTTPException(409, "A background import is active for this file") from None
+    return {"signal": ResponseSignal.PROCESSING_SUCCESS.value, **totals}
 
-    chunks_model = await ChunkModel.create_instance(request.app.db_client)
-    inserted = await chunks_model.insert_many_chunks(
-        records, reset_project_id=project_id if process_request.do_reset else None,
-    )
-    return {
-        "signal": ResponseSignal.PROCESSING_SUCCESS.value,
-        "inserted_chunks": inserted,
-        "processed_files": len(files),
-        "ocr_pages": ocr_pages,
-        "review_pages": review_pages,
-    }
+
+async def _read_images(request, project_id, file_id):
+    assets = await AssetModel.create_instance(request.app.db_client)
+    asset = await assets.get_asset_record(project_id, file_id)
+    if asset is None or Path(file_id).name != file_id:
+        raise HTTPException(404, "Document not found")
+    manifest = (asset.asset_config or {}).get("image_manifest", "")
+    if not re.fullmatch(r"[a-f0-9]{64}\.json", manifest):
+        raise HTTPException(404, "Process this PDF to extract its images")
+    directory = image_directory(Path(ProcessController(project_id).project_path) / file_id)
+    try:
+        async with aiofiles.open(directory / manifest, encoding="utf-8") as stream:
+            return directory, json.loads(await stream.read())
+    except FileNotFoundError:
+        raise HTTPException(404, "Image metadata unavailable") from None
+
+
+@data_router.get("/images/{project_id}/{file_id}")
+async def list_images(request: Request, project_id: int, file_id: str):
+    """Return all placements and OCR evidence, including pages without text."""
+    _, data = await _read_images(request, project_id, file_id)
+    return data
+
+
+@data_router.get("/images/{project_id}/{file_id}/{image_id}")
+async def get_image(request: Request, project_id: int, file_id: str, image_id: str, preview: bool = True):
+    directory, data = await _read_images(request, project_id, file_id)
+    for page in data["pages"]:
+        for image in page["images"]:
+            if image["image_id"] == image_id:
+                filename = image["preview" if preview else "file"]
+                if re.fullmatch(r"[a-f0-9]{64}\.[a-z0-9]+", filename) and (directory / filename).is_file():
+                    return FileResponse(directory / filename)
+    raise HTTPException(404, "Image not found")

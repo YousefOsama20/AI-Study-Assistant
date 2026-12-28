@@ -127,7 +127,7 @@ class GeminiProvider(LLMInterface):
                 role=GeminiEnums.USER.value,
                 parts=[
                     types.Part.from_text(
-                        text=self.process_text(prompt)
+                        text=prompt
                     )
                 ]
             )

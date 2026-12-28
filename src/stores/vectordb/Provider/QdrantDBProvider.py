@@ -131,8 +131,37 @@ class QdrantDB(VectorDBInterface):
 
         return True
 
+    def delete_points(self, collection_name, ids):
+        if ids:
+            self.client.delete(collection_name, points_selector=models.PointIdsList(points=ids), wait=True)
+
+    def remove_stale(self, collection_name, active_ids):
+        """Find legacy points and missing UUIDs without replacing newer embeddings."""
+        missing = active_ids.copy()
+        stale, numeric = [], []
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name, offset=offset, limit=256, with_payload=False, with_vectors=False,
+            )
+            for point in points:
+                if isinstance(point.id, int):
+                    numeric.append(point.id)
+                elif str(point.id) not in active_ids:
+                    stale.append(point.id)
+                else:
+                    missing.discard(str(point.id))
+            if offset is None:
+                break
+        self.delete_points(collection_name, stale)
+        if not numeric:
+            return [], missing
+        return self.client.retrieve(collection_name, ids=numeric, with_payload=True, with_vectors=True), missing
+
     def search_by_vector(self, collection_name: str, vector: list, limit: int = 5):
 
+        if not self.is_collection_exists(collection_name):
+            return []
         results = self.client.query_points(
             collection_name=collection_name,
             query=vector,
@@ -142,10 +171,17 @@ class QdrantDB(VectorDBInterface):
         if not results or len(results) == 0:
             return None
         
-        return [
-            RetrievedDocument(**{
-                "score": result.score,
-                "text": result.payload["text"],
-            })
-            for result in results
-        ]
+        documents = []
+        for result in results:
+            metadata = result.payload.get("metadata") or {}
+            page = metadata.get("page_number")
+            if page is None and isinstance(metadata.get("page"), int):
+                page = metadata["page"] + 1
+            documents.append(RetrievedDocument(
+                score=result.score, text=result.payload["text"],
+                title=metadata.get("title"), asset_id=metadata.get("asset_id"),
+                file_id=metadata.get("file_id"), page_number=page,
+                image_ids=metadata.get("image_ids", []),
+                placement_ids=metadata.get("placement_ids", []),
+            ))
+        return documents
