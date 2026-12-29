@@ -4,7 +4,7 @@ A student can drop a lecture PDF into a project, search for a term printed insid
 
 **Design goal** — Keep the original document, the extracted text and the evidence for an answer within easy reach. A student should be able to study a document even when an AI provider is unavailable.
 
-[Current library](screenshots/library.png) · [Current PDF reader](screenshots/pdf-reader.png) · [Desktop setup](../desktop/README.md) · [Endpoint reference](#endpoint-reference) · [Design checks](#design-checks)
+[Current library](screenshots/tauri-library.png) · [Current PDF reader](screenshots/tauri-reader.png) · [Desktop setup](../desktop/README.md) · [Endpoint reference](#endpoint-reference) · [Design checks](#design-checks)
 
 ## How the project works
 
@@ -27,7 +27,7 @@ Each PDF page is checked for pictures even when it already contains selectable t
 
 ## Screen design
 
-These are design notes for a new interface. The screenshots above show the existing desktop implementation.
+The React and Tauri workspace follows the Ember & Teal design from the Stitch export. The toolbar switches between Light and Dark immediately. Select System under Appearance to follow Windows. [Ask and citations](screenshots/tauri-chat.png) · [Settings](screenshots/tauri-settings.png)
 
 | Surface | Information and controls | Important states |
 | --- | --- | --- |
@@ -38,9 +38,9 @@ These are design notes for a new interface. The screenshots above show the exist
 | AI chat | Question, answer, numbered sources, excerpts and links into the reader. | Provider setup, indexing required, waiting, answer, no answer and provider error. |
 | Settings | OCR language, installed packs, provider keys, storage location and restart status. | Missing language pack, missing keys, saving, restarting and ready. |
 
-### Suggested layout
+### Desktop layout
 
-Keep project navigation on the left. Use the center for the library or reader. Let the student open search, chat or the text inspector alongside the document. On a narrow window, collapse the side panels and preserve the current page and query.
+Projects stay on the left. Search opens a project-wide results list. In the reader, Ask replaces the inspector with the conversation. Select Ask again to inspect Text, Images or Sources. At narrower widths the thumbnail strip collapses and the page controls stay available.
 
 ```text
 Projects             Physics / Lab manual.pdf              Search   Ask   Settings
@@ -194,7 +194,7 @@ Fetch binary content with the same authentication as JSON. Use the image endpoin
 | DELETE | `/api/v1/projects/{project_id}` | Confirm project name and file count. Active imports return 409. Both deletion endpoints return 202 for pending cleanup and 204 for completed cleanup. |
 | POST | `/api/v1/projects/cleanup/retry` | Retry pending file and vector cleanup. A 409 indicates that cleanup still needs attention. |
 
-Choose Light, Dark or System in Settings. OpenRouter uses a separate encrypted key and an editable chat model ID. Changing the chat selection leaves embedding settings independent.
+Choose Light, Dark or System in Settings. OpenRouter uses a separate encrypted key and an editable chat model ID. Changing the chat selection leaves embedding settings independent. The embedding selector also supports OpenRouter. Test embedding sends a sample string and displays the vector dimension. A project with incompatible vectors returns `requires_rebuild: true` in its document list. Rebuild with `do_reset: 1` after confirming the provider and model. Semantic search and answers return 409 until the rebuild succeeds.
 
 ### Search, indexing and AI
 

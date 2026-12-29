@@ -87,9 +87,7 @@ def notices(payload):
     (folder / "components.txt").write_text("\n".join(sorted(components, key=str.lower)) + "\n", encoding="utf-8")
 
 
-def stage(frozen, payload):
-    payload.mkdir()
-    shutil.copyfile(APP, payload / APP.name)
+def stage_backend(frozen, payload):
     backend = payload / "backend"
     shutil.copytree(frozen, backend)
     # A direct invocation of the Conda interpreter may lack Library/bin on PATH.
@@ -109,6 +107,10 @@ def stage(frozen, payload):
         if not (backend / name).is_file():
             raise ValueError("Missing payload file " + name)
 
+def stage(frozen, payload):
+    payload.mkdir()
+    shutil.copyfile(APP, payload / APP.name)
+    stage_backend(frozen, payload)
     files = []
     for file in sorted(payload.rglob("*")):
         if file.is_symlink():

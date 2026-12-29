@@ -1,18 +1,31 @@
 # Miftah
 
-Miftah is a Windows desktop app for studying PDFs and UTF-8 text files. Drop documents into a project, search their text offline and follow results to highlighted words inside images. The C# WPF interface launches a local Python backend with SQLite, Tesseract and Qdrant. AI answers are optional.
+Miftah is a Windows desktop app for studying PDFs and UTF-8 text files. Drop documents into a project, search their text offline and follow results to highlighted words inside images. The React and Tauri desktop client launches a local Python backend with SQLite, Tesseract and Qdrant. AI answers are optional.
 
-![PDF reader showing recognized words and the original image](docs/screenshots/pdf-reader.png)
+![Miftah reader showing recognized words and the original image](docs/screenshots/tauri-light.png)
 
 The [UI/UX and API guide](docs/UI-UX-Guide.md) maps the study workflow, screen states and source navigation to the application endpoints.
 
 ## Study tools
 
-Choose Light, Dark or System in Settings. [Dark reader](docs/screenshots/pdf-reader-dark.png) and [light reader](docs/screenshots/pdf-reader.png) show the same PDF with its original colors. The reader retries compact red equations with a single-line OCR pass. Use **Equation correction** to add a searchable transcription for the current image or page. Clear and save to remove it. Corrections supplement local keyword search. AI retrieval uses the indexed document text.
+Choose Light or Dark in the toolbar, or follow System in [Settings](docs/screenshots/tauri-settings.png). Open [Ask](docs/screenshots/tauri-chat.png) beside a document and select a citation to see its page. Select Ask again to return to the reader tabs. [Dark reader](docs/screenshots/tauri-reader.png) and [light reader](docs/screenshots/tauri-light.png) show the same PDF with its original colors. The reader retries compact red equations with a single-line OCR pass. Use **Equation correction** to add a searchable transcription for the current image or page. Clear and save to remove it. Corrections supplement local keyword search. AI retrieval uses the indexed document text.
 
 Use **Delete file** or **Delete project** on the library screen or in the context menu. Confirm the selection or cancel. Stop active imports before deletion. Miftah removes library copies and associated study data. If cleanup is pending, close the affected files and select **Settings > Retry cleanup**. The next launch also retries pending cleanup.
 
-## Windows packages
+## Tauri desktop
+
+The [migration guide](docs/Desktop-Migration.md) describes the Rust host, Windows installer and development workflow. The Tauri client uses the existing library and Windows-protected settings. Close the other client before opening the same library.
+
+From the repository root, activate the Agent environment and run the following commands with Node.js, Rust, the Windows SDK and MSVC available.
+
+\`\`\`powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run tauri dev
+\`\`\`
+
+For a standalone Windows installer, run \`python packaging/tauri.py\`. The resulting \`dist\Miftah-Tauri-Setup.exe\` includes Python, the backend and the OCR runtime. Windows uses WebView2 to display the interface.
+
+## WPF packages
 
 The release build creates `dist\Miftah-Portable.zip`, `dist\Miftah-Setup.exe` and SHA-256 checksums. Extract the complete ZIP or run the per-user installer. Both include the Python backend, Tesseract and English and Arabic language data. Windows x64 with .NET Framework 4.8 or later is required.
 
@@ -29,7 +42,7 @@ python -m pip install -r src/requirements-dev.txt
 
 Place Tesseract and its Windows DLLs in `src/runtime/tesseract/` with `eng.traineddata`, `ara.traineddata` and `osd.traineddata` in its `tessdata/` subfolder. The local runtime is excluded from Git. An installed copy also works via `TESSERACT_CMD` or the system path. OCR defaults to `en+ar`.
 
-## Run the Windows app
+## Run the WPF client
 
 From the repository root in the Agent environment, build and launch the WPF application.
 
@@ -39,7 +52,7 @@ From the repository root in the Agent environment, build and launch the WPF appl
 
 The x64 development executable is `desktop\App\bin\Release\Miftah.exe`. Keep it in the checkout with the Python backend. The build uses Windows MSBuild and restores Microsoft's pinned .NET Framework 4.8 reference assemblies from NuGet if the targeting pack is missing. The [desktop guide](desktop/README.md) covers shortcuts, settings and migration.
 
-Create a project or drop files directly into the [library](docs/screenshots/library.png). The first drop into an empty library creates **My studies**. Import, reading and keyword search work without Docker, PostgreSQL or API keys. The defaults are Cohere for embeddings and OpenAI for answers. In **Settings**, choose OpenRouter as the chat provider, enter a model ID and key, select **Test connection**, then **Save and restart backend**. Switching chat models keeps existing embeddings. After adding keys in Settings, select **Index** on previously imported local documents.
+Create a project or drop files directly into the [library](docs/screenshots/tauri-library.png). The first drop into an empty library creates **My studies**. Import, reading and keyword search work without Docker, PostgreSQL or API keys. The defaults are Cohere for embeddings and OpenAI for answers. In **Settings**, choose OpenRouter as the chat provider, enter a model ID and key, select **Test chat**, then **Save and restart backend**. Switching chat models keeps existing embeddings. For OpenRouter embeddings, choose OpenRouter separately under Embedding provider and select **Test embedding** to verify the model and fill in its dimensions. After saving, use **Rebuild index** in each affected project. After adding keys in Settings, select **Index** on previously imported local documents.
 
 Run the desktop integration tests from the repository root.
 
