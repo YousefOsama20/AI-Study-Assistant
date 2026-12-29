@@ -2,7 +2,7 @@
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "7d4f92ce160b"
 down_revision = "a599361d0859"
@@ -38,28 +38,29 @@ def upgrade():
     op.create_table(
         "projects",
         sa.Column("project_id", sa.Integer(), primary_key=True),
-        sa.Column("project_uuid", UUID(), unique=True, nullable=False),
+        sa.Column("project_uuid", sa.Uuid(), unique=True, nullable=False),
         *_timestamps(),
         if_not_exists=True,
     )
     op.create_table(
         "assets",
         sa.Column("asset_id", sa.Integer(), primary_key=True),
-        sa.Column("asset_uuid", UUID(), unique=True, nullable=False),
+        sa.Column("asset_uuid", sa.Uuid(), unique=True, nullable=False),
         sa.Column("asset_type", sa.String(), nullable=False),
         sa.Column("asset_name", sa.String(), nullable=False),
         sa.Column("asset_size", sa.Integer(), nullable=False),
-        sa.Column("asset_config", JSONB()),
+        sa.Column("asset_config", sa.JSON().with_variant(JSONB(), "postgresql")),
         sa.Column("asset_project_id", sa.Integer(), sa.ForeignKey("projects.project_id"), nullable=False),
         *_timestamps(),
+        sqlite_autoincrement=True,
         if_not_exists=True,
     )
     op.create_table(
         "chunks",
         sa.Column("chunk_id", sa.Integer(), primary_key=True),
-        sa.Column("chunk_uuid", UUID(), unique=True, nullable=False),
+        sa.Column("chunk_uuid", sa.Uuid(), unique=True, nullable=False),
         sa.Column("chunk_text", sa.String(), nullable=False),
-        sa.Column("chunk_metadata", JSONB()),
+        sa.Column("chunk_metadata", sa.JSON().with_variant(JSONB(), "postgresql")),
         sa.Column("chunk_order", sa.Integer(), nullable=False),
         sa.Column("chunk_project_id", sa.Integer(), sa.ForeignKey("projects.project_id"), nullable=False),
         sa.Column("chunk_asset_id", sa.Integer(), sa.ForeignKey("assets.asset_id"), nullable=False),

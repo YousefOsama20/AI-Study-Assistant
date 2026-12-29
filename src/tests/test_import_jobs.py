@@ -1,10 +1,12 @@
-"""Opt-in integration checks against a disposable PostgreSQL DB and local Qdrant."""
+"""SQLite and opt-in PostgreSQL integration checks against disposable libraries."""
 
 import os
+import sqlite3
+from contextlib import closing, contextmanager
 import threading
 import time
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
@@ -20,7 +22,7 @@ from stores.llm.LLMProviderFactory import LLMProviderFactory
 
 DATA = "/api/v1/data"
 INDEX = "/api/v1/nlp/index"
-pytestmark = pytest.mark.skipif(os.getenv("RUN_IMPORT_DB_TESTS") != "1",
+requires_postgres = pytest.mark.skipif(os.getenv("RUN_IMPORT_DB_TESTS") != "1",
                                 reason="Requires a local PostgreSQL user with CREATEDB")
 
 
@@ -49,8 +51,17 @@ class TestProvider:
         return "LAST [1] [99]"
 
 
-@pytest.fixture
-def library(tmp_path, monkeypatch):
+@contextmanager
+def library_client():
+    with TestClient(app) as client:
+        if app.settings.desktop:
+            client.headers["Authorization"] = "Bearer " + app.state.launch_token
+        yield client
+
+
+@pytest.fixture(params=["desktop", pytest.param("postgres", marks=requires_postgres)])
+def library(tmp_path, monkeypatch, request):
+    monkeypatch.setenv("AISTUDY_PROFILE", request.param)
     import psycopg
     from alembic import command
     from alembic.config import Config
@@ -70,6 +81,10 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(TesseractProvider, "recognize", lambda *args: [
         OCRBlock("FIGURE", [[2, 5], [62, 5], [62, 30], [2, 30]], 0.98, "line"),
     ])
+    if request.param == "desktop":
+        with closing(sqlite3.connect(tmp_path / "library.sqlite3")) as db:
+            yield db
+        return
     url = get_settings().database_url("postgresql").set(database="postgres")
     with psycopg.connect(url.render_as_string(hide_password=False), autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
@@ -138,7 +153,7 @@ def test_long_import_restart_and_replacement(library, monkeypatch):
             assert release.wait(20)
         return parse(page, number, *args)
 
-    with TestClient(app) as client:
+    with library_client() as client:
         first = upload(client, long_pdf)
         state = wait_for(client, first)
         assert state["completed_pages"] == state["total_pages"] == state["result"]["ocr_pages"] == 52
@@ -161,7 +176,7 @@ def test_long_import_restart_and_replacement(library, monkeypatch):
         finally:
             release.set()
 
-    with TestClient(app) as client:
+    with library_client() as client:
         state = wait_for(client, second)
         assert state["attempts"] == 2
         jobs = client.get(f"{DATA}/jobs/51").json()["jobs"]
@@ -175,7 +190,7 @@ def test_long_import_restart_and_replacement(library, monkeypatch):
                 "file_id": second["file_id"], "chunk_size": 8, "overlap_size": 0,
             }).json()
             state = wait_for(client, job)
-            ids = {str(row[0]) for row in library.execute("SELECT chunk_uuid FROM chunks")}
+            ids = {str(UUID(str(row[0]))) for row in library.execute("SELECT chunk_uuid FROM chunks")}
             assert len(ids) == 52 + state["result"]["inserted_chunks"]
             assert previous is None or previous == ids
             previous = ids
@@ -187,7 +202,7 @@ def test_long_import_restart_and_replacement(library, monkeypatch):
 
 def test_offline_cancel_failure_and_retry(library, monkeypatch):
     pdf = make_pdf(["FIRST", "LAST"])
-    with TestClient(app) as client:
+    with library_client() as client:
         provider = app.embedding_client
         app.embedding_client = None
         job = upload(client, pdf)
@@ -240,7 +255,7 @@ def test_another_upload_during_ocr(library, monkeypatch):
         return [OCRBlock("FIGURE", [[2, 5], [62, 5], [62, 30], [2, 30]], 0.35, "line")]
 
     monkeypatch.setattr(TesseractProvider, "recognize", slow_ocr)
-    with TestClient(app) as client:
+    with library_client() as client:
         first = upload(client, pdf)
         try:
             assert started.wait(10)
@@ -257,10 +272,10 @@ def test_another_upload_during_ocr(library, monkeypatch):
 
 
 def test_reconcile_uncommitted_and_legacy_points(library, monkeypatch):
-    with TestClient(app) as client:
+    with library_client() as client:
         job = upload(client, make_pdf(["FIRST", "LAST"]))
         wait_for(client, job)
-        original = {str(row[0]) for row in library.execute("SELECT chunk_uuid FROM chunks")}
+        original = {str(UUID(str(row[0]))) for row in library.execute("SELECT chunk_uuid FROM chunks")}
 
         async def fail_commit(*args, **kwargs):
             raise RuntimeError("Simulated interruption between Qdrant and SQL")
@@ -281,7 +296,59 @@ def test_reconcile_uncommitted_and_legacy_points(library, monkeypatch):
         assert store.insert_one("collection_51", first.payload["text"], first.vector,
                                 {"source": "files/51/" + job["file_id"], "page": 0}, 1)
 
-    with TestClient(app) as client:
+    with library_client() as client:
         assert search(client, "FIRST")["title"] == "notes.pdf"
         points, _ = app.vectordb_client.client.scroll("collection_51")
         assert {str(point.id) for point in points} == original
+
+@pytest.mark.parametrize("library", ["desktop"], indirect=True)
+def test_rebuild_offline_then_delete_one_indexed_asset(library):
+    with library_client() as client:
+        provider = app.embedding_client
+        app.embedding_client = None
+        first = upload(client, make_pdf(["FIRST", "LAST"]))
+        wait_for(client, first, "awaiting_index")
+        second = upload(client, make_pdf(["SECOND"]), "other.pdf")
+        wait_for(client, second, "awaiting_index")
+        app.embedding_client = provider
+        client.post(f"{INDEX}/push/51", json={}).raise_for_status()
+        assert wait_for(client, first)["embedded_chunks"] == 2
+        assert search(client, "FIRST")["title"] == "notes.pdf"
+        result = client.delete(f"/api/v1/projects/51/documents/{first['asset_id']}")
+        assert result.status_code == 204
+        assert search(client, "SECOND")["title"] == "other.pdf"
+        points, _ = app.vectordb_client.client.scroll("collection_51")
+        assert len(points) == 1 and points[0].payload["metadata"]["asset_id"] == second["asset_id"]
+
+
+@pytest.mark.parametrize("library", ["postgres"], indirect=True)
+@requires_postgres
+def test_migrate_postgres_with_images_and_vectors(library, tmp_path, monkeypatch):
+    from migrate_library import migrate
+
+    with library_client() as client:
+        job = upload(client, make_pdf(["FIRST", "LAST"]))
+        wait_for(client, job)
+        client.patch("/api/v1/projects/51", json={"name": "Science"}).raise_for_status()
+    old = get_settings()
+    root = tmp_path / "new library"
+    with pytest.raises(FileNotFoundError):
+        migrate(old, tmp_path / "missing", root)
+    assert not root.exists()
+    counts = migrate(old, old.documents, root, rebuild=True)
+    assert counts == {"projects": 1, "assets": 1, "pages": 2, "chunks": 2}
+    with pytest.raises(ValueError):
+        migrate(old, old.documents, root)
+    assert library.execute("SELECT count(*) FROM chunks").fetchone()[0] == 2
+    assert (old.documents / "51" / job["file_id"]).is_file()
+
+    monkeypatch.setenv("AISTUDY_PROFILE", "desktop")
+    monkeypatch.setenv("AISTUDY_DATA_DIR", str(root))
+    with library_client() as client:
+        assert client.get("/api/v1/projects").json()["projects"][0]["name"] == "Science"
+        hit = search(client, "LAST")
+        assert hit["file_id"] == job["file_id"] and hit["page_number"] == 2
+        results = client.post("/api/v1/projects/51/search", json={"text": "FIGURE"}).json()["results"]
+        assert len(results) == 2 and results[0]["asset_id"] == job["asset_id"]
+        image = client.get(f"{DATA}/images/51/{job['file_id']}/{hit['image_ids'][0]}")
+        assert image.content.startswith(b"\x89PNG")

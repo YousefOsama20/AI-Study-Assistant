@@ -1,3 +1,7 @@
+import asyncio
+
+from helpers.config import get_settings
+from services.DesktopLibrary import original_path, read_manifest, replace_pages
 from .BaseDataModel import BaseDataModel
 from .db_schemes import Asset, DataChunk
 from services.document_processing.Jobs import JobInterrupted, load_job, set_job, verify_attempt
@@ -52,6 +56,13 @@ class ChunkModel(BaseDataModel):
                     elif current:
                         asset.asset_config = {k: v for k, v in asset.asset_config.items() if k != "job"}
                     asset.asset_config = {**(asset.asset_config or {}), "image_manifest": manifest}
+                    if session.get_bind().dialect.name == "sqlite":
+                        original = original_path(get_settings(), asset.asset_project_id, asset.asset_name)
+                        pages = await asyncio.to_thread(read_manifest, original, manifest)
+                        await session.run_sync(lambda db: replace_pages(db, asset_id, pages))
+                        asset.asset_config = dict(asset.asset_config, page_count=len(pages),
+                                                  indexed=bool(job and job.status in {"indexed", "review_needed"}),
+                                                  image_count=sum(len(p.get("images", [])) for p in pages))
                 if reset_project_id is not None:
                     await session.execute(delete(DataChunk).where(DataChunk.chunk_project_id == reset_project_id))
                 elif image_manifests:

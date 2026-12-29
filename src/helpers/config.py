@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -13,34 +14,35 @@ SRC_ROOT = Path(__file__).resolve().parents[1]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=SRC_ROOT / ".env", extra="ignore")
 
-    APP_NAME: str
-    APP_VERSION: str
+    APP_NAME: str = "AI Study Assistant"
+    APP_VERSION: str = "0.1"
+    AISTUDY_PROFILE: Literal["postgres", "desktop"] = "postgres"
     AISTUDY_DATA_DIR: str | None = None
-    FILE_UPLOAD_TYPES: list[str]
-    FILE_MAX_SIZE: PositiveInt
-    FILE_DEFAULT_CHUNK_SIZE: PositiveInt
+    FILE_UPLOAD_TYPES: list[str] = ["text/plain", "application/pdf"]
+    FILE_MAX_SIZE: PositiveInt = 10
+    FILE_DEFAULT_CHUNK_SIZE: PositiveInt = 512000
 
-    POSTGRES_USERNAME: str
-    POSTGRES_PASSWORD: str
-    POSTGRES_HOST: str
-    POSTGRES_PORT: PositiveInt
-    POSTGRES_MAIN_DATABASE: str
+    POSTGRES_USERNAME: str = "postgres"
+    POSTGRES_PASSWORD: str = ""
+    POSTGRES_HOST: str = "127.0.0.1"
+    POSTGRES_PORT: PositiveInt = 5400
+    POSTGRES_MAIN_DATABASE: str = "ai_study_assistant"
 
-    GENERATION_BACKEND: str
-    EMBEDDING_BACKEND: str
+    GENERATION_BACKEND: str = "OPENAI"
+    EMBEDDING_BACKEND: str = "COHERE"
     OPENAI_API_KEY: str | None = None
     OPENAI_API_URL: str | None = None
     COHERE_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
-    GENERATION_MODEL_ID: str | None = None
-    EMBEDDING_MODEL_ID: str | None = None
-    EMBEDDING_MODEL_SIZE: int | None = None
+    GENERATION_MODEL_ID: str | None = "gpt-4o-mini"
+    EMBEDDING_MODEL_ID: str | None = "embed-multilingual-light-v3.0"
+    EMBEDDING_MODEL_SIZE: int | None = 384
     INPUT_DAFAULT_MAX_CHARACTERS: int = 1024
     GENERATION_DAFAULT_MAX_TOKENS: int = 200
     GENERATION_DAFAULT_TEMPERATURE: float = 0.1
 
-    VECTOR_DB_BACKEND: str
-    VECTOR_DB_PATH: str
+    VECTOR_DB_BACKEND: str = "QDRANT"
+    VECTOR_DB_PATH: str = "qdrant_db"
     VECTOR_DB_DISTANCE_METHOD: str = "cosine"
     PRIMARY_LANG: str = "en"
     DEFAULT_LANG: str = "en"
@@ -80,6 +82,29 @@ class Settings(BaseSettings):
             raise ValueError("Select a single language for PaddleOCR")
         return self
 
+    @property
+    def desktop(self):
+        return self.AISTUDY_PROFILE == "desktop"
+
+    @property
+    def data_root(self) -> Path:
+        if self.AISTUDY_DATA_DIR:
+            return Path(self.AISTUDY_DATA_DIR).expanduser().resolve()
+        if self.desktop:
+            local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+            return local.resolve() / "AIStudyAssistant"
+        return SRC_ROOT / "assets"
+
+    @property
+    def documents(self) -> Path:
+        return self.data_root / ("documents" if self.desktop else "files")
+
+    def library_url(self, *, asynchronous=False) -> URL:
+        if self.desktop:
+            name = "sqlite+aiosqlite" if asynchronous else "sqlite"
+            return URL.create(name, database=str(self.data_root / "library.sqlite3"))
+        return self.database_url("postgresql+asyncpg" if asynchronous else "postgresql+psycopg")
+
     def database_url(self, driver: str) -> URL:
         return URL.create(
             driver, username=self.POSTGRES_USERNAME, password=self.POSTGRES_PASSWORD,
@@ -88,4 +113,7 @@ class Settings(BaseSettings):
 
 
 def get_settings():
+    # A launched desktop process must never read a development checkout's keys.
+    if os.getenv("AISTUDY_PROFILE") == "desktop":
+        return Settings(_env_file=None)
     return Settings()

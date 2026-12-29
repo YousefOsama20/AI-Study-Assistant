@@ -1,0 +1,313 @@
+<Window x:Class="AIStudyAssistant.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="AI Study Assistant" Icon="Assets/Logo.png"
+ Width="1216" Height="796" MinWidth="960" MinHeight="620" WindowStartupLocation="CenterScreen"
+ Background="#F6F8F9" Foreground="{StaticResource Ink}" FontFamily="Segoe UI" FontSize="14"
+ UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Loaded="Start" Closing="Shutdown"
+ PreviewKeyDown="Shortcut" AllowDrop="True" DragOver="FileOver" DragLeave="FileLeave" Drop="FileDrop">
+ <Window.Resources>
+  <DataTemplate x:Key="SourceLink">
+   <Button Click="OpenHit" HorizontalContentAlignment="Stretch" Margin="0,4" Padding="16,12">
+    <StackPanel>
+     <TextBlock Text="{Binding Label}" Foreground="{StaticResource Teal}"/>
+     <TextBlock Text="{Binding Excerpt}" Loaded="Orient" Margin="0,6,0,0" FontWeight="Normal" TextWrapping="Wrap" MaxHeight="80"/>
+    </StackPanel>
+   </Button>
+  </DataTemplate>
+ </Window.Resources>
+ <Grid Background="#F6F8F9">
+  <Grid x:Name="Shell">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="224"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border Background="#122F39" Padding="14,24,14,16">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <StackPanel Orientation="Horizontal" Margin="6,0,0,30">
+       <Image Source="Assets/Logo.png" Width="41" Height="41"/>
+       <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+        <TextBlock Text="AI Study" FontSize="19" FontWeight="SemiBold" Foreground="White"/>
+        <TextBlock Text="Assistant" Foreground="#B3D3D3" FontSize="13"/>
+       </StackPanel>
+      </StackPanel>
+      <Button x:Name="LibraryNav" Tag="Library" Style="{StaticResource Nav}" Click="Navigate">
+       <DockPanel><TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;"/><TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="#A4C9C9" Text=""/><TextBlock Text="Library"/></DockPanel>
+      </Button>
+      <Button x:Name="SearchNav" Tag="Search" Style="{StaticResource Nav}" Click="Navigate">
+       <DockPanel><TextBlock Style="{StaticResource Glyph}" Text="&#xE721;"/><TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="#A4C9C9" Text="Ctrl K"/><TextBlock Text="Search"/></DockPanel>
+      </Button>
+      <Button x:Name="ChatNav" Tag="Chat" Style="{StaticResource Nav}" Click="Navigate">
+       <DockPanel><TextBlock Style="{StaticResource Glyph}" Text="&#xE8BD;"/><TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="#A4C9C9" Text=""/><TextBlock Text="AI chat"/></DockPanel>
+      </Button>
+      <Border Height="1" Background="#2C4850" Margin="8,22,8,17"/>
+      <DockPanel Margin="12,0,3,7">
+       <Button DockPanel.Dock="Right" Content="&#xE710;" FontFamily="Segoe MDL2 Assets" Foreground="White" Style="{StaticResource Bare}" ToolTip="Create project" AutomationProperties.Name="New project" Click="NewProject"/>
+       <TextBlock Text="PROJECTS" FontWeight="SemiBold" FontSize="11" Foreground="#8CB5B9"/>
+      </DockPanel>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom">
+      <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Tag="Settings" Click="Navigate">
+       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE713;"/><TextBlock Text="Settings"/></StackPanel>
+      </Button>
+      <Border Height="1" Background="#2C4850" Margin="8,13,8,17"/>
+      <StackPanel Orientation="Horizontal" Margin="14,0,0,4">
+       <Ellipse x:Name="Dot" Width="8" Height="8" Fill="#FFC874" Margin="0,0,10,0"/>
+       <TextBlock x:Name="Connection" Text="Starting library…" Foreground="#B6D1D2" FontSize="12"/>
+      </StackPanel>
+     </StackPanel>
+     <Grid>
+      <TextBlock x:Name="NoProjects" VerticalAlignment="Top" Margin="12,5" Foreground="#A4C0C5" FontSize="13" Text="No projects yet"/>
+      <ListBox x:Name="Projects" Background="Transparent" BorderThickness="0" Foreground="#C8DCE0" SelectionChanged="SelectProject" PreviewMouseLeftButtonDown="ReturnToProject" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+         <Border x:Name="Row" Padding="12,10" CornerRadius="7" Margin="0,1" Background="Transparent">
+          <DockPanel><TextBlock Style="{StaticResource Glyph}" FontSize="14" Text="&#xE8D5;"/><TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Margin="6,0,0,0" FontSize="12"/>
+           <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}"/></DockPanel>
+         </Border>
+         <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="#20434B"/></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="#244952"/><Setter Property="Foreground" Value="#A9F1DB"/></Trigger>
+         </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+       </Style></ListBox.ItemContainerStyle>
+      </ListBox>
+     </Grid>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Column="1" Margin="36,30,36,26">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,25">
+     <Button x:Name="AddProject" DockPanel.Dock="Right" Click="NewProject" Content="+  New project" Padding="17,10" VerticalAlignment="Center"/>
+     <Button x:Name="Import" DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="ChooseFiles" VerticalAlignment="Center" Visibility="Collapsed" ToolTip="Ctrl+O">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE898;"/><TextBlock Text="Import files"/></StackPanel>
+     </Button>
+     <StackPanel Margin="0,0,12,0">
+      <TextBlock x:Name="Eyebrow" FontWeight="SemiBold" Foreground="{StaticResource Teal}" FontSize="12" Text="WORKSPACE" Margin="1,0,0,3"/>
+      <DockPanel HorizontalAlignment="Left">
+       <Button x:Name="Rename" Click="RenameProject" DockPanel.Dock="Right" Content="&#xE70F;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource Bare}" ToolTip="Rename project" AutomationProperties.Name="Rename project" Visibility="Collapsed"/>
+       <TextBlock x:Name="TitleText" Style="{StaticResource Heading}" Text="Library"/>
+      </DockPanel>
+     </StackPanel>
+    </DockPanel>
+    <Grid Grid.Row="1" x:Name="LibraryPanel">
+     <Grid x:Name="Welcome">
+      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Style="{StaticResource Panel}" CornerRadius="16" Background="#FFFFFF">
+       <Grid Margin="9">
+        <Rectangle RadiusX="11" RadiusY="11" StrokeDashArray="5 5" Stroke="#BBD8D5" StrokeThickness="1.3"/>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20">
+         <Viewbox Width="238" Height="152" Margin="0,0,0,18">
+          <Canvas Width="250" Height="160">
+           <Ellipse Canvas.Left="40" Canvas.Top="8" Width="175" Height="140" Fill="#E6F5F2"/>
+           <Ellipse Canvas.Left="26" Canvas.Top="134" Width="200" Height="11" Fill="#D1E7E3"/>
+           <Path Fill="#145556" Data="M32,50 Q32,42 40,42 L90,42 Q95,42 100,50 L106,56 191,56 Q198,56 198,64 L198,138 38,138Z"/>
+           <Path Fill="#FFBF66" Stroke="#E99535" StrokeThickness="1.5" Data="M61,23 L121,31 116,91 55,88Z"/>
+           <Path Fill="#FFF" Stroke="#759F9D" StrokeThickness="1.4" Data="M94,21 L164,13 184,29 192,105 104,116Z"/>
+           <Path Fill="#CEEEE6" Stroke="#759F9D" StrokeThickness="1.4" Data="M164,13 L166,31 184,29Z"/>
+           <Path Stroke="#92BDB9" StrokeThickness="3.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M110,41 L149,37 M111,51 L169,45 M112,61 L170,55"/>
+           <Path Fill="#139583" Stroke="#087A71" StrokeThickness="1.5" Data="M38,135 L49,78 Q50,70 59,70 L210,70 Q218,70 216,78 L204,132 Q203,138 196,138 L44,138 Q38,138 38,135Z"/>
+           <Path Fill="#0E877A" Data="M52,132 L213,85 203,132 Q203,137 196,137 L48,137Z"/>
+           <Path Fill="#FCBC53" Data="M165,70 H184 V108 L174,100 165,108Z"/>
+           <Path Stroke="#DBF7ED" StrokeThickness="3" StrokeLineJoin="Round" Data="M95,96 Q106,94 117,101 Q128,94 139,96 L136,116 Q125,114 114,121 Q103,114 92,116Z M117,101 L114,120"/>
+           <Path Fill="#F6AE45" Data="M222,28 Q224,42 235,43 Q224,45 222,58 Q220,45 209,43 Q220,42 222,28 M21,79 Q22,87 30,89 Q22,90 21,99 Q19,90 12,89 Q19,87 21,79"/>
+           <Path Stroke="#65B6A7" StrokeThickness="3" Data="M41,26 L35,18 M30,35 L20,32 M221,120 L230,126 M224,109 L236,109"/>
+          </Canvas>
+         </Viewbox>
+         <TextBlock x:Name="WelcomeTitle" Text="Add your first document" FontSize="25" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+         <TextBlock x:Name="WelcomeText" Style="{StaticResource Sub}" FontSize="14" TextAlignment="Center" Margin="0,9,0,22" Text="Drop PDF or TXT files here, or browse your computer."/>
+         <Button HorizontalAlignment="Center" Click="ChooseFiles" Style="{StaticResource Primary}" Padding="23,12" ToolTip="Ctrl+O">
+          <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8E5;"/><TextBlock Text="Choose files"/></StackPanel>
+         </Button>
+         <TextBlock x:Name="SizeNote" Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,12,0,0" FontSize="12"/>
+        </StackPanel>
+       </Grid>
+      </Border>
+      <StackPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Margin="0,20,0,0">
+       <TextBlock Text="&#xE72E;" Foreground="#597079" Style="{StaticResource Glyph}"/>
+       <TextBlock Style="{StaticResource Sub}" Text="Files are stored on this PC. OCR and keyword search work offline."/>
+      </StackPanel>
+     </Grid>
+     <DockPanel x:Name="FileList" Visibility="Collapsed">
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+       <TextBox x:Name="Filter" Width="195" DockPanel.Dock="Right" TextChanged="FilterFiles" AutomationProperties.Name="Filter documents"/>
+       <TextBlock DockPanel.Dock="Right" Text="Filter" Margin="0,0,10,0" Style="{StaticResource Sub}"/>
+       <TextBlock x:Name="FileCount" Style="{StaticResource Label}"/>
+      </DockPanel>
+      <TextBlock DockPanel.Dock="Bottom" Margin="0,12,0,0" Style="{StaticResource Sub}" Text="Drop files anywhere to import. Local documents can be searched without an AI key."/>
+      <ScrollViewer>
+       <ItemsControl x:Name="Files">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Border Style="{StaticResource Panel}" Margin="0,0,0,9" Padding="14,13">
+          <DockPanel>
+           <Border Background="#E7F4F2" Width="50" Height="54" CornerRadius="8" Margin="0,0,13,0">
+            <TextBlock HorizontalAlignment="Center" Text="{Binding Type}" FontSize="12" Foreground="#086F67" FontWeight="Bold"/>
+           </Border>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Border CornerRadius="8" Padding="10,6" Background="{Binding StatusColor}" Margin="6,0,12,0">
+             <TextBlock FontSize="12" Text="{Binding Status}" ToolTip="{Binding Reason}"/>
+            </Border>
+            <Button Content="{Binding Action}" Click="JobAction" ToolTip="{Binding Reason}" Padding="11,7"/>
+            <Button Style="{StaticResource Bare}" Content="&#xE74D;" FontFamily="Segoe MDL2 Assets" Foreground="#8F4745" Margin="5,0,0,0" ToolTip="Delete document" AutomationProperties.Name="Delete document" Click="DeleteDocument"/>
+           </StackPanel>
+           <Button IsEnabled="{Binding CanOpen}" HorizontalContentAlignment="Stretch" Click="OpenFile" Style="{StaticResource Bare}" Padding="0" ToolTip="Open document">
+            <StackPanel><TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontSize="15" Loaded="Orient" HorizontalAlignment="Left"/>
+             <TextBlock Text="{Binding Details}" FontWeight="Normal" Foreground="{StaticResource Muted}" Margin="0,5,0,0" FontSize="12"/>
+            </StackPanel>
+           </Button>
+          </DockPanel>
+         </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+      </ScrollViewer>
+     </DockPanel>
+    </Grid>
+    <DockPanel Grid.Row="1" x:Name="SearchPanel" Visibility="Collapsed">
+     <DockPanel DockPanel.Dock="Top">
+      <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Search" Click="Search" Margin="10,0,0,0"/>
+      <TextBox x:Name="Query" AutomationProperties.Name="Keywords" KeyDown="SubmitSearch" TextChanged="InputDirection"/>
+     </DockPanel>
+     <TextBlock DockPanel.Dock="Top" x:Name="SearchNote" Style="{StaticResource Sub}" Margin="0,12,0,14" Text="Search this project's pages, including text recognized in images."/>
+     <Button x:Name="More" DockPanel.Dock="Bottom" Content="More results" Visibility="Collapsed" Click="NextResults"/>
+     <ScrollViewer><ItemsControl x:Name="Hits" ItemTemplate="{StaticResource SourceLink}"/></ScrollViewer>
+    </DockPanel>
+    <DockPanel Grid.Row="1" x:Name="ChatPanel" Visibility="Collapsed">
+     <Border DockPanel.Dock="Top" Style="{StaticResource Panel}" Background="#E7F4F2" Padding="16" Margin="0,0,0,15">
+      <DockPanel><Button x:Name="ChatSetup" Content="Settings" DockPanel.Dock="Right" Tag="Settings" Click="Navigate"/>
+       <TextBlock x:Name="ChatNote" Style="{StaticResource Sub}" Margin="0,0,15,0"/></DockPanel>
+     </Border>
+     <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+      <Button x:Name="Send" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Ask AI" Click="Ask" Margin="10,0,0,0"/>
+      <TextBox x:Name="Question" TextChanged="InputDirection" AutomationProperties.Name="Ask a question" KeyDown="SubmitChat" TextWrapping="Wrap" MaxHeight="105" VerticalScrollBarVisibility="Auto"/>
+     </DockPanel>
+     <ScrollViewer x:Name="Transcript">
+      <ItemsControl ItemsSource="{Binding Messages}">
+       <ItemsControl.ItemTemplate><DataTemplate>
+        <StackPanel Margin="0,6,0,13">
+         <Border Background="#D6EEE9" Padding="16,12" HorizontalAlignment="Right" CornerRadius="12,12,2,12" MaxWidth="570">
+          <TextBlock Text="{Binding Question}" TextWrapping="Wrap" Loaded="Orient"/>
+         </Border>
+         <Border Style="{StaticResource Panel}" Margin="0,12,35,0" Padding="17">
+          <StackPanel>
+           <TextBlock FontWeight="SemiBold" Foreground="{StaticResource Teal}" Text="Study Assistant" Margin="0,0,0,8"/>
+           <TextBox IsReadOnly="True" Background="Transparent" BorderBrush="Transparent" Padding="0" Text="{Binding Reply,Mode=OneWay}" TextWrapping="Wrap" TextChanged="InputDirection"/>
+           <ItemsControl ItemsSource="{Binding Links}" Margin="0,10,0,0" ItemTemplate="{StaticResource SourceLink}"/>
+          </StackPanel>
+         </Border>
+        </StackPanel>
+       </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+     </ScrollViewer>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" x:Name="SettingsPanel" Visibility="Collapsed">
+     <StackPanel Margin="0,0,12,0">
+      <Border Style="{StaticResource Panel}" Padding="22">
+       <StackPanel>
+        <TextBlock Style="{StaticResource Label}" Text="Text recognition"/>
+        <TextBlock x:Name="OcrStatus" Style="{StaticResource Sub}" Margin="0,7,0,14"/>
+        <StackPanel Orientation="Horizontal">
+         <RadioButton x:Name="Both" Content="English + Arabic" GroupName="ocr" Margin="0,0,24,0"/>
+         <RadioButton x:Name="English" Content="English" GroupName="ocr" Margin="0,0,24,0"/>
+         <RadioButton x:Name="Arabic" Content="Arabic" GroupName="ocr"/>
+        </StackPanel>
+        <TextBlock Style="{StaticResource Sub}" Text="Applies to new imports. Reprocess existing documents to use the new language." Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Panel}" Padding="22" Margin="0,14">
+       <StackPanel>
+        <TextBlock Style="{StaticResource Label}" Text="AI providers"/>
+        <TextBlock Style="{StaticResource Sub}" Margin="0,7,0,0" Text="Keys are encrypted for your Windows account. Leave a field blank to keep its saved key."/>
+        <TextBlock Style="{StaticResource Sub}" Text="Cohere receives document text for indexing and search. OpenAI receives your question and the matching excerpts. Provider fees may apply."/>
+        <DockPanel Margin="0,16,0,7"><TextBlock x:Name="EmbedStatus" DockPanel.Dock="Right" Style="{StaticResource Sub}"/><TextBlock FontWeight="SemiBold" Text="Cohere · Semantic search"/></DockPanel>
+        <DockPanel><CheckBox x:Name="ClearEmbed" Content="Remove saved key" VerticalAlignment="Center" DockPanel.Dock="Right" Margin="15,0,0,0"/><PasswordBox x:Name="EmbedKey" AutomationProperties.Name="Cohere · Semantic search key"/></DockPanel>
+        <DockPanel Margin="0,16,0,7"><TextBlock x:Name="GenerateStatus" DockPanel.Dock="Right" Style="{StaticResource Sub}"/><TextBlock FontWeight="SemiBold" Text="OpenAI · Answers"/></DockPanel>
+        <DockPanel><CheckBox x:Name="ClearGenerate" Content="Remove saved key" VerticalAlignment="Center" DockPanel.Dock="Right" Margin="15,0,0,0"/><PasswordBox x:Name="GenerateKey" AutomationProperties.Name="OpenAI · Answers key"/></DockPanel>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Panel}" Padding="22">
+       <DockPanel><Button DockPanel.Dock="Right" Content="Open folder" Click="OpenFolder" VerticalAlignment="Center" Margin="12,0,0,0"/>
+        <StackPanel><TextBlock Style="{StaticResource Label}" Text="Library location"/><TextBlock x:Name="Location" Style="{StaticResource Sub}" Margin="0,6,0,0"/></StackPanel>
+       </DockPanel>
+      </Border>
+      <Button x:Name="SavePreferences" HorizontalAlignment="Right" Content="Save and restart backend" Style="{StaticResource Primary}" Click="SaveSettings" Margin="0,18,0,12"/>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+  </Grid>
+  <Grid x:Name="Reader" Visibility="Collapsed" Background="#E6ECEE">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+   <Border Padding="14,12" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+    <DockPanel>
+     <Button Style="{StaticResource Bare}" Content="←  Back" Click="CloseReader" Margin="0,0,15,0" ToolTip="Esc"/>
+     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="18,0,0,0">
+      <Button Content="‹" Click="Previous" FontSize="18" Padding="12,4" ToolTip="Previous page (Page Up)"/>
+      <TextBox x:Name="PageBox" Width="54" Margin="7,0" TextAlignment="Center" Padding="3" KeyDown="GoPage" AutomationProperties.Name="Page number"/>
+      <TextBlock x:Name="PageTotal"/>
+      <Button Content="›" Click="Next" FontSize="18" Padding="12,4" Margin="8,0,18,0" ToolTip="Next page (Page Down)"/>
+      <Button Content="−" FontSize="17" Click="Smaller" Padding="10,4" ToolTip="Zoom out"/>
+      <Button x:Name="ZoomLabel" Style="{StaticResource Bare}" Width="68" Click="Fit" Content="Fit" ToolTip="Fit page width"/>
+      <Button Content="+" Click="Larger" FontSize="17" Padding="10,4" ToolTip="Zoom in"/>
+     </StackPanel>
+     <TextBlock x:Name="BookTitle" Style="{StaticResource Label}"/>
+    </DockPanel>
+   </Border>
+   <Grid Grid.Row="1">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="306"/></Grid.ColumnDefinitions>
+    <Border Background="#F5F8F8">
+     <ScrollViewer x:Name="ThumbScroll"><StackPanel x:Name="Thumbnails" Margin="12,12"/></ScrollViewer>
+    </Border>
+    <ScrollViewer Grid.Column="1" x:Name="PageScroll" HorizontalScrollBarVisibility="Auto" ScrollChanged="ResizePaper">
+     <Border x:Name="Paper" Margin="18" Background="White" VerticalAlignment="Top" HorizontalAlignment="Center">
+      <Grid>
+       <Image x:Name="Preview" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+       <Canvas x:Name="Overlay" ClipToBounds="True"/>
+       <TextBlock x:Name="PlainPage" FontSize="16" TextWrapping="Wrap" Visibility="Collapsed" Margin="26" VerticalAlignment="Top"/>
+      </Grid>
+     </Border>
+    </ScrollViewer>
+    <Border Grid.Column="2" Background="White">
+     <ScrollViewer x:Name="Inspector">
+      <StackPanel Margin="18">
+       <TextBlock Text="Page details" Style="{StaticResource Label}"/>
+       <TextBlock x:Name="Review" Foreground="#9B5B10" TextWrapping="Wrap" Margin="0,6,0,10"/>
+       <CheckBox x:Name="Mark" Content="Highlight OCR text" IsChecked="True" Click="Repaint"/>
+       <StackPanel x:Name="ImagePanel">
+        <TextBlock Margin="0,22,0,9" Text="Images on this page" FontWeight="SemiBold"/>
+        <ComboBox x:Name="Pictures" SelectionChanged="SelectPicture" Padding="8,7" AutomationProperties.Name="Select image"/>
+        <Image x:Name="ImagePreview" MaxHeight="140" Margin="0,12,0,0" StretchDirection="DownOnly"/>
+        <TextBlock x:Name="Confidence" Style="{StaticResource Sub}" Margin="0,6"/>
+        <TextBox x:Name="Recognized" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="175" VerticalScrollBarVisibility="Auto" TextChanged="InputDirection"/>
+       </StackPanel>
+       <TextBlock Text="Page text" FontWeight="SemiBold" Margin="0,20,0,9"/>
+       <CheckBox x:Name="NativeOnly" Content="Show native text only" Click="ChangeText" Margin="0,0,0,10"/>
+       <TextBox x:Name="PageText" IsReadOnly="True" TextWrapping="Wrap" TextChanged="InputDirection" Background="#F6F8F9"/>
+      </StackPanel>
+     </ScrollViewer>
+    </Border>
+   </Grid>
+  </Grid>
+  <Border x:Name="DropZone" Background="#F2E4F6F1" BorderBrush="#148576" BorderThickness="3" CornerRadius="14" Margin="14" Visibility="Collapsed" IsHitTestVisible="False">
+   <TextBlock Text="Drop to import files" HorizontalAlignment="Center" Style="{StaticResource Heading}"/>
+  </Border>
+  <Border x:Name="Notice" Background="#183D46" CornerRadius="9" HorizontalAlignment="Center" VerticalAlignment="Bottom" MaxWidth="700" Margin="24" Visibility="Collapsed" Padding="18,9">
+   <DockPanel><Button Content="×" DockPanel.Dock="Right" Style="{StaticResource Bare}" Foreground="White" Click="Dismiss" FontSize="17" Margin="12,0,0,0"/><TextBlock x:Name="NoticeText" Foreground="White" TextWrapping="Wrap"/></DockPanel>
+  </Border>
+  <Border x:Name="Shade" Background="#77122F39" Visibility="Collapsed">
+   <Border Width="420" Style="{StaticResource Panel}" VerticalAlignment="Center" Padding="26">
+    <StackPanel>
+     <TextBlock x:Name="DialogTitle" FontSize="21" FontWeight="SemiBold"/>
+     <TextBox x:Name="ProjectName" MaxLength="160" Margin="0,18,0,0" TextChanged="InputDirection" AutomationProperties.Name="Project name"/>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+      <Button Content="Cancel" Click="DismissDialog" Margin="0,0,10,0"/>
+      <Button x:Name="Confirm" Content="Create" Style="{StaticResource Primary}" Click="SaveProject" IsDefault="True"/>
+     </StackPanel>
+    </StackPanel>
+   </Border>
+  </Border>
+  <Border x:Name="Busy" Background="#F3F6F8F9" Visibility="Visible">
+   <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="470">
+    <Image Width="72" Height="72" Source="Assets/Logo.png"/>
+    <TextBlock x:Name="BusyTitle" Text="Opening your library…" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,8"/>
+    <ProgressBar x:Name="Spinner" IsIndeterminate="True" Height="4" Width="210" Foreground="{StaticResource Teal}" Margin="0,12"/>
+    <TextBlock x:Name="Problem" Style="{StaticResource Sub}" TextAlignment="Center"/>
+    <Button x:Name="RetryStart" Visibility="Collapsed" Margin="0,15" HorizontalAlignment="Center" Content="Try again" Click="Start"/>
+   </StackPanel>
+  </Border>
+ </Grid>
+</Window>

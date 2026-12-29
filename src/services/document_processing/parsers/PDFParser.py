@@ -277,20 +277,25 @@ def load_pdf(file_path: str, checkpoints=None) -> list[Document]:
     """Resume OCR from committed pages, then publish a complete immutable manifest."""
     service = OCRService(get_settings())
     documents, pages, cache = [], [], {}
+    saved_images = set()
     with _open_pdf(file_path) as (pdf, total):
         store = PDFImageStore(Path(file_path))
         with store.staging:
             for page_number in range(1, total + 1):
                 document = checkpoints.restore(page_number, store.directory) if checkpoints else None
-                if document is None:
+                fresh = document is None
+                if fresh:
                     if checkpoints:
-                        checkpoints.progress(page_number - 1, total)
+                        checkpoints.progress(page_number - 1, total, len(saved_images))
                     document = _parse_page(pdf, page_number, store, service, cache)
                     if checkpoints:
                         store.flush()
                         checkpoints.save(page_number, document)
-                        checkpoints.progress(page_number, total)
                 metadata = document.metadata
+                if checkpoints:
+                    saved_images.update(image["image_id"] for image in metadata["images"])
+                    if fresh or page_number == total:
+                        checkpoints.progress(page_number, total, len(saved_images))
                 page_data = {key: value for key, value in metadata.items()
                              if key not in {"source", "document_metadata", "image_manifest"}}
                 pages.append({**page_data, "text": document.page_content})

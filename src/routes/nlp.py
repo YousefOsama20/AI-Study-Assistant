@@ -50,6 +50,8 @@ async def index_project(request: Request, project_id: int, push_request: PushReq
             if records:
                 await asyncio.to_thread(index.write, project_id, records, vectors, bool(push_request.do_reset))
             await index.reconcile(project_id)
+            if app.settings.desktop and records:
+                await index.mark_rebuilt(project_id, records)
         except Exception:
             logger.exception("Failed to index project %s", project_id)
             return JSONResponse(status_code=500, content={"signal": ResponseSignal.INSERT_INTO_VECTORDB_ERROR.value})

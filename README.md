@@ -1,6 +1,14 @@
 # AI Study Assistant
 
-The FastAPI backend extracts selectable PDF text and runs Tesseract on scans and pages with images. It also accepts UTF-8 text files. PostgreSQL stores project assets and chunks. Qdrant provides local vector search.
+AI Study Assistant is a Windows desktop app for studying PDFs and UTF-8 text files. Drop documents into a project, search their text offline and follow results to highlighted words inside images. The C# WPF interface launches a local Python backend with SQLite, Tesseract and Qdrant. AI answers are optional.
+
+![PDF reader showing recognized words and the original image](docs/screenshots/pdf-reader.png)
+
+## Windows packages
+
+The release build creates `dist\AIStudyAssistant-Portable.zip`, `dist\AIStudyAssistant-Setup.exe` and SHA-256 checksums. Extract the complete ZIP or run the per-user installer. Both include the Python backend, Tesseract and English and Arabic language data. Windows x64 with .NET Framework 4.8 or later is required.
+
+To build and test both packages, activate the Agent environment and run `.\build.ps1` from the repository root. See the [Windows release guide](docs/Windows-release.md) for runtime prerequisites, the second-PC check and the remaining public distribution review.
 
 ## Windows development setup
 
@@ -11,11 +19,35 @@ conda activate Agent
 python -m pip install -r src/requirements-dev.txt
 ```
 
-For a new checkout, copy `src/.env.example` to `src/.env` and `docker/.env.example` to `docker/.env`. Set the same PostgreSQL password in both. Use `VECTOR_DB_BACKEND=QDRANT`. The embedding and generation providers require their respective keys. PDF processing runs locally.
-
 Place Tesseract and its Windows DLLs in `src/runtime/tesseract/` with `eng.traineddata`, `ara.traineddata` and `osd.traineddata` in its `tessdata/` subfolder. The local runtime is excluded from Git. An installed copy also works via `TESSERACT_CMD` or the system path. OCR defaults to `en+ar`.
 
-## Run the backend
+## Run the Windows app
+
+From the repository root in the Agent environment, build and launch the WPF application.
+
+```powershell
+.\desktop\build.ps1 -Run
+```
+
+The x64 development executable is `desktop\App\bin\Release\AIStudyAssistant.exe`. Keep it in the checkout with the Python backend. The build uses Windows MSBuild and restores Microsoft's pinned .NET Framework 4.8 reference assemblies from NuGet if the targeting pack is missing. The [desktop guide](desktop/README.md) covers shortcuts, settings and migration.
+
+Create a project or drop files directly into the [library](docs/screenshots/library.png). The first drop into an empty library creates **My studies**. Import, reading and keyword search work without Docker, PostgreSQL or API keys. AI chat uses Cohere for embeddings and OpenAI for answers. After adding keys in Settings, select **Index** on previously imported local documents.
+
+Run the desktop integration tests from the repository root.
+
+```powershell
+.\desktop\build.ps1 -Test
+Set-Location src
+python -m pytest -q tests
+```
+
+The WPF test uses a temporary library, real Tesseract and deterministic AI responses. It also restarts the backend with no AI keys and verifies Arabic keyword search. The Python tests cover import recovery and the .NET Framework host.
+
+The desktop launcher creates `%LOCALAPPDATA%\AIStudyAssistant\` on first use. It stores the SQLite library, original files, extracted images, indexes, settings and logs there. Set `AISTUDY_DATA_DIR` to use a different root. The desktop child ignores `src/.env`. Import, OCR, reading pages and keyword search remain available when a job shows `awaiting_index`.
+
+## PostgreSQL development server
+
+For a new server checkout, copy `src/.env.example` to `src/.env` and `docker/.env.example` to `docker/.env`. Set the same PostgreSQL password in both. Use `VECTOR_DB_BACKEND=QDRANT`. Existing server libraries need the Alembic upgrade below for project names.
 
 ```powershell
 docker compose -f docker/docker-compose.yml up -d pgvector
@@ -38,7 +70,7 @@ python main.py
 
 ## Import a document in the background
 
-Open [the interactive API](http://127.0.0.1:5000/docs) and use the same project ID for each request.
+For the development server, open [the interactive API](http://127.0.0.1:5000/docs). Use the same project ID for each request.
 
 1. Send a PDF or TXT as the multipart field `file` to `POST /api/v1/data/upload/{project_id}?auto_process=true`. HTTP 202 returns the saved `file_id`, `asset_id` and `job_id`. One local worker processes the pages, extracts images, runs OCR and indexes the chunks.
 2. Poll `GET /api/v1/data/jobs/{project_id}/{job_id}` for `status`, `completed_pages`, `total_pages`, `embedded_chunks`, `result` and `error`. Use `GET /api/v1/data/jobs/{project_id}` to recover the current job IDs after reopening the app.
@@ -55,7 +87,7 @@ Open [the interactive API](http://127.0.0.1:5000/docs) and use the same project 
 
 Use `POST /api/v1/data/jobs/{project_id}/{job_id}/cancel` or `POST /api/v1/data/jobs/{project_id}/{job_id}/retry`. Cancellation prevents publication and lets the current page or provider call finish. Retries reuse completed PDF pages when the input and OCR settings still match. Embedding starts over. Each file has one current job. To reprocess a file from scratch, send `{"file_id":"<file_id>"}` to `POST /api/v1/data/jobs/{project_id}` after the job finishes.
 
-Run one backend process per library. PostgreSQL holds job state on the asset. SQLite page checkpoints and image files stay in the project directory. Local OCR uses no API key. When a remote embedding provider is configured, automatic indexing sends extracted text to that provider.
+Run one backend process per library. The library database holds job state on the asset. SQLite page checkpoints and image files stay in the project directory. Local OCR uses no API key. When a remote embedding provider is configured, automatic indexing sends extracted text to that provider.
 
 ## Manual processing
 

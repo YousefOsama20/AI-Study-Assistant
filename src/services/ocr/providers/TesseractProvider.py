@@ -29,8 +29,15 @@ class TesseractProvider(BaseOCRProvider):
         root = Path(sys.executable).parent if getattr(sys, "frozen", False) else SRC_ROOT
         bundled = root / "runtime" / "tesseract" / "tesseract.exe"
         self.command = settings.TESSERACT_CMD or (str(bundled) if bundled.is_file() else "tesseract")
-        data = Path(self.command).parent / "tessdata"
-        self.data_args = ["--tessdata-dir", str(data)] if data.is_dir() else []
+        # The Windows CLI converts absolute tessdata arguments through the
+        # active code page. Let CreateProcessW handle the Unicode directory.
+        executable = Path(self.command)
+        self.cwd = None
+        self.data_args = []
+        if executable.is_file() and (executable.parent / "tessdata").is_dir():
+            self.command = str(executable.resolve())
+            self.cwd = executable.resolve().parent
+            self.data_args = ["--tessdata-dir", "tessdata"]
 
     def languages(self, language):
         codes = {"en": "eng", "ar": "ara"}
@@ -43,16 +50,19 @@ class TesseractProvider(BaseOCRProvider):
         try:
             result = subprocess.run(
                 [self.command, "--list-langs", *self.data_args], capture_output=True,
-                timeout=self.settings.OCR_TIMEOUT_SECONDS, check=True,
+                timeout=self.settings.OCR_TIMEOUT_SECONDS, check=True, cwd=self.cwd,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.SubprocessError) as error:
             raise RuntimeError("Cannot start Tesseract. Check TESSERACT_CMD and its runtime files.") from error
         required = set(self.languages(self.settings.OCR_DEFAULT_LANGUAGE).split("+"))
         if self.settings.IMAGE_ORIENTATION_DETECTION_ENABLED:
             required.add("osd")
-        missing = required.difference(result.stdout.decode("utf-8", errors="replace").splitlines())
+        available = result.stdout.decode("utf-8", errors="replace").splitlines()
+        missing = required.difference(available)
         if missing:
             raise RuntimeError(f"Missing Tesseract language data for {', '.join(sorted(missing))}")
+        return [code for code in ("eng", "ara", "osd") if code in available]
 
     def _run(self, image, arguments):
         """Send a PNG image to Tesseract through standard input.
@@ -77,8 +87,9 @@ class TesseractProvider(BaseOCRProvider):
             raise ValueError("Unable to encode OCR image")
         command = [self.command, "stdin", "stdout", *self.data_args, *arguments]
         result = subprocess.run(
-            command, input=png.tobytes(), capture_output=True, check=True,
+            command, input=png.tobytes(), capture_output=True, check=True, cwd=self.cwd,
             timeout=self.settings.OCR_TIMEOUT_SECONDS,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return result.stdout.decode("utf-8")
 

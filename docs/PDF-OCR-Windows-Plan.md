@@ -96,9 +96,11 @@ The current defaults are 300 DPI, a 16-million-pixel budget, a 60-second OCR tim
 
 **Exit check** — Import a document with more than 50 chunks and more OCR pages than the old limit. Search the first and last pages. Restart halfway through a second import, resume it and reprocess a single file. Both documents remain searchable without duplicate chunks or stale results.
 
-## Phase 4 — Prepare the backend for a single PC
+## Phase 4 — Prepare the backend for a single PC (complete)
 
-**Proposed desktop storage** — Add a SQLite profile to the existing SQLAlchemy backend and keep Qdrant's existing disk-backed local client. This removes the need to install PostgreSQL, Docker or a separate vector server on the user's PC. Retain a PostgreSQL configuration for existing deployments. [Qdrant local mode](https://github.com/qdrant/qdrant-client#local-mode)
+**Implemented** — The [desktop launcher and integration guide](../desktop/README.md) cover the Windows host, SQLite library, local API and read-only PostgreSQL import. The desktop profile creates its schema at startup and uses SQLite FTS5 for keyword search. PostgreSQL remains the server profile. Both profiles use [Qdrant local mode](https://github.com/qdrant/qdrant-client#local-mode) when semantic search is configured.
+
+**Verified on the development PC** — The Agent test suite exercised SQLite and disposable PostgreSQL databases, sample library migration, Arabic and English search, page previews, document deletion, restart recovery and a compiled C# host with per-launch authentication and protected keys. A separate test used real Tesseract to find an image-only phrase without an AI key or reachable PostgreSQL host. Clean-machine installation and redistribution checks remain in Phase 6.
 
 - Replace PostgreSQL-specific UUID and JSONB declarations with portable SQLAlchemy types and PostgreSQL variants. Add the SQLite driver and migrations for projects, documents, pages, images and placements. Enable foreign keys and use SQLite full-text search for offline keyword queries.
 - Put writable files under `%LOCALAPPDATA%\AIStudyAssistant\` with separate folders for documents, indexes, settings and logs. Use relative asset paths. Keep a single owner of the local Qdrant directory.
@@ -108,9 +110,9 @@ The current defaults are 300 DPI, a 16-million-pixel budget, a 60-second OCR tim
 
 **Exit check** — A new Windows user can open a local library and import a PDF without Docker or a database server. A migrated library opens and existing documents are readable. Offline keyword search works with the network disconnected.
 
-## Phase 5 — Build the new WPF frontend
+## Phase 5 — Build the new WPF frontend (complete)
 
-Create `desktop/AIStudyAssistant.sln` with a C# WPF application targeting `net48` and a test project. Use XAML views, view models and an asynchronous HTTP client. The app launches the Python backend and owns its lifetime. [WPF and XAML](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/)
+The [desktop solution](../desktop/AIStudyAssistant.sln) contains the .NET Framework 4.8 x64 WPF application and an integration test project. XAML views and view models use an asynchronous HTTP client. The app launches the Python backend and owns its lifetime. See [build and test instructions](../desktop/README.md).
 
 | Screen | Main actions |
 | --- | --- |
@@ -121,13 +123,13 @@ Create `desktop/AIStudyAssistant.sln` with a C# WPF application targeting `net48
 
 Use the backend's rendered page previews in WPF. Load pages on demand and cache only nearby previews. Show progress such as “Page 18 of 75 · 6 images saved” while keeping navigation responsive. Support Arabic right-to-left text, keyboard navigation and Windows display scaling.
 
-**Frontend cutover** — Use the archived `build/renderer/assets/logo-mark-B20tOcTv.png` for branding and `electron/dist/api-rules.js` as a reference for the previous client. Verify each route against the FastAPI implementation. Once the WPF app passes the import, viewer and question workflow, update the root README with the desktop build and backend development commands.
+**Frontend cutover** — Restored the archived logo, checked the previous API route list against FastAPI and implemented the current endpoints. The WPF integration test verifies a mixed PDF, an Arabic TXT filename, real OCR highlights, native text, citation navigation, settings restart and offline Arabic search. It uses deterministic model responses. [Library](screenshots/library.png) and [reader](screenshots/pdf-reader.png) screenshots come from the test window.
 
 **Exit check** — A user can complete the entire workflow from the Windows app without a browser, terminal or manual API calls.
 
-## Phase 6 — Build, package and test on another PC
+## Phase 6 — Build and package (local tests passed, second PC pending)
 
-Create `build.ps1` at the repository root. Run it with `.\build.ps1` on the build PC. The script should stop on a failed step and produce release files only after tests pass.
+Run [build.ps1](../build.ps1) from the repository root in the Agent Conda environment. The script replaces the files in `dist` only after both packages pass their local tests. See the [Windows release guide](Windows-release.md) for prerequisites, test coverage and remaining checks.
 
 1. Verify the x64 toolchain, restore pinned Python and NuGet dependencies and run backend tests.
 2. Compile the WPF solution with MSBuild so XAML and resources are included. Run desktop tests for import, progress, cancellation and source navigation. [WPF build process](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/app-development/building-a-wpf-application-wpf)
@@ -151,4 +153,4 @@ Create `build.ps1` at the repository root. Run it with `.\build.ps1` on the buil
 | Large PDF, interrupted job and repeated import | All pages are accounted for. Resume and retry preserve existing results and avoid duplicate records. |
 | Two projects containing similarly named files | Results, previews and deletion stay within the selected project. |
 
-**Next milestone** — Phase 4 brings the library to a single PC with SQLite storage, offline keyword search and a local backend ready for WPF.
+**Next milestone** — Run [Verify-Windows.ps1](../packaging/Verify-Windows.ps1) against both packages on a clean second PC, then check Start menu launch, upgrades and uninstall using the [Windows checklist](Windows-release.md#verify-a-clean-machine).

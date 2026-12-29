@@ -19,6 +19,7 @@ class ProcessingJob(BaseModel):
                     "completed", "awaiting_index", "failed", "cancelled"] = "queued"
     attempts: int = 0
     completed_pages: int = 0
+    saved_images: int = 0
     total_pages: int = 0
     embedded_chunks: int = 0
     chunk_size: int = Field(default=100, gt=0)

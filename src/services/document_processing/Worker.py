@@ -18,6 +18,7 @@ class ImportWorker:
         self.jobs = JobStore(app.db_client)
         self.wake = asyncio.Event()
         self.stopping = False
+        self.running_asset = None
 
     async def run(self):
         # Scan on startup and after every notification. Clear before querying so
@@ -29,7 +30,11 @@ class ImportWorker:
                 if asset is None:
                     await self.wake.wait()
                 else:
-                    await self.process(asset)
+                    self.running_asset = asset.asset_id
+                    try:
+                        await self.process(asset)
+                    finally:
+                        self.running_asset = None
             except JobInterrupted:
                 continue
             except Exception as error:
@@ -48,12 +53,13 @@ class ImportWorker:
         controller = ProcessController(asset.asset_project_id)
         loop = asyncio.get_running_loop()
 
-        def progress(completed, total):
+        def progress(completed, total, saved_images=0):
             if self.stopping:
                 raise JobInterrupted()
             if job.total_pages == total and job.completed_pages == completed:
                 return
             job.completed_pages, job.total_pages = completed, total
+            job.saved_images = saved_images
             asyncio.run_coroutine_threadsafe(self.jobs.save(asset.asset_id, job), loop).result()
 
         try:
@@ -92,7 +98,8 @@ class ImportWorker:
             if job.error:
                 job.status = "awaiting_index"
                 # Keep a previous successful revision searchable while its replacement waits.
-                if (asset.asset_config or {}).get("image_manifest"):
+                config = asset.asset_config or {}
+                if config.get("image_manifest") and config.get("indexed", True):
                     await self.jobs.save(asset.asset_id, job)
                     return
                 vectors = []

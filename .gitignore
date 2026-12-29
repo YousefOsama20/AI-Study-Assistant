@@ -1,4 +1,7 @@
 mongodb/*
+/.build/
+/dist/
+/packaging/__pycache__/
 /frontend/node_modules/
 /frontend/build/
 /frontend/electron/dist/

@@ -13,7 +13,7 @@ config = context.config
 if not config.get_main_option("sqlalchemy.url"):
     from helpers.config import get_settings
 
-    url = get_settings().database_url("postgresql+psycopg")
+    url = get_settings().library_url()
     config.set_main_option("sqlalchemy.url", url.render_as_string(hide_password=False).replace("%", "%%"))
 
 # Interpret the config file for Python logging.
@@ -71,12 +71,17 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         context.configure(
             connection=connection, target_metadata=target_metadata
         )
 
         with context.begin_transaction():
             context.run_migrations()
+        if connection.dialect.name == "sqlite":
+            connection.commit()
 
 
 if context.is_offline_mode():

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from models.ChunkModel import ChunkModel
 from models.db_schemes import Asset, DataChunk
 from stores.llm.LLMEnums import DocumentTypeEnum
+from .Jobs import load_job, set_job
 
 
 def embed_chunk(client, text):
@@ -21,6 +22,9 @@ class ProjectIndex:
     def __init__(self, app):
         self.app = app
         self.lock = asyncio.Lock()
+        # Job readers need only wait for the short commit and cleanup window.
+        # The main index lock can also span slow provider calls.
+        self.publication = asyncio.Lock()
         self.clean = set()
 
     async def reconcile(self, project_id):
@@ -71,11 +75,12 @@ class ProjectIndex:
                 await asyncio.to_thread(self.write, project_id, chunks, vectors)
             model = await ChunkModel.create_instance(self.app.db_client)
             kwargs = {"job": job} if job else {}
-            await model.insert_many_chunks(
-                chunks, reset_project_id=project_id if reset else None,
-                image_manifests=manifests, **kwargs,
-            )
-            await self.reconcile(project_id)
+            async with self.publication:
+                await model.insert_many_chunks(
+                    chunks, reset_project_id=project_id if reset else None,
+                    image_manifests=manifests, **kwargs,
+                )
+                await self.reconcile(project_id)
 
     def write(self, project_id, chunks, vectors, reset=False):
         collection = f"collection_{project_id}"
@@ -87,3 +92,22 @@ class ProjectIndex:
             record_ids=[str(chunk.chunk_uuid) for chunk in chunks],
         ):
             raise RuntimeError("Vector write failed")
+
+    async def mark_rebuilt(self, project_id, records):
+        """Record a successful manual rebuild of previously offline documents."""
+        counts = {}
+        for record in records:
+            counts[record.chunk_asset_id] = counts.get(record.chunk_asset_id, 0) + 1
+        async with self.app.db_client.begin() as session:
+            assets = await session.scalars(select(Asset).where(Asset.asset_project_id == project_id))
+            for asset in assets:
+                config = asset.asset_config or {}
+                if asset.asset_id not in counts or config.get("indexed"):
+                    continue
+                job = load_job(asset)
+                if job and job.status == "awaiting_index":
+                    job.status = "review_needed" if job.result and job.result.review_pages else "indexed"
+                    job.embedded_chunks = counts[asset.asset_id]
+                    job.error = None
+                    set_job(asset, job)
+                asset.asset_config = dict(asset.asset_config or {}, indexed=True)

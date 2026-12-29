@@ -1,0 +1,30 @@
+AI Study Assistant 0.1.0  |  Windows x64 evaluation build
+
+Extract the complete portable ZIP into a writable folder. Run AIStudyAssistant.exe
+beside the backend folder. Setup installs the same application for the current
+Windows user. Windows 10 or 11 x64 with .NET Framework 4.8 or later is required.
+
+Documents, settings and logs live under %LOCALAPPDATA%\AIStudyAssistant.
+Uninstalling the program leaves the library in place. The portable version uses
+the same library. Close one instance before opening another.
+
+PDF and TXT import, English and Arabic OCR, and keyword search work locally.
+AI chat is optional. If you enable remote providers, they receive document text
+or questions and excerpts. Your provider may charge for use.
+
+This local build is unsigned. Review the component notices before redistribution.
+The repository license applies to project code. Bundled components keep their
+respective licenses. This package does not grant a commercial PyMuPDF license.
+
+PyMuPDF and MuPDF  https://artifex.com/licensing/
+GNU Affero General Public License v3 or commercial terms from Artifex.
+Review the applicable source and distribution obligations before release.
+
+Tesseract OCR and language files  https://github.com/tesseract-ocr/tesseract
+https://github.com/tesseract-ocr/tessdata  Apache License 2.0
+PyInstaller  https://pyinstaller.org/en/stable/license.html
+NSIS installer  https://nsis.sourceforge.io/License
+Python  https://docs.python.org/3/license.html
+
+See notices for the available dependency licenses and component inventory.
+Review native libraries separately before publishing this build.

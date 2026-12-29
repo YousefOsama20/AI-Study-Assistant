@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import re
@@ -42,7 +43,17 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
     if not file.filename:
         return error_response(ResponseSignal.FILE_TYPE_MISMATCH.value)
 
-    file_path, file_id = controller.generate_unique_filepath(file.filename, project_id)
+    # .NET Framework sends non-ASCII filenames as UTF-8 encoded words.
+    filename = file.filename
+    encoded = re.fullmatch(r"=\?utf-8\?B\?([A-Za-z0-9+/=]+)\?=", filename, re.IGNORECASE)
+    if encoded:
+        try:
+            filename = base64.b64decode(encoded[1], validate=True).decode("utf-8")
+        except ValueError:
+            return error_response(ResponseSignal.FILE_TYPE_MISMATCH.value)
+    if not filename or any(ord(c) < 32 for c in filename):
+        return error_response(ResponseSignal.FILE_TYPE_MISMATCH.value)
+    file_path, file_id = controller.generate_unique_filepath(filename, project_id)
     path = Path(file_path)
     size = 0
     created = False
@@ -60,7 +71,8 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
         projects = await ProjectModel.create_instance(request.app.db_client)
         await projects.get_project_or_create_one(project_id)
         assets = await AssetModel.create_instance(request.app.db_client)
-        config = {"file_path": str(path), "file_id": file_id, "original_name": file.filename}
+        config = {"file_path": path.relative_to(app_settings.data_root).as_posix(),
+                  "file_id": file_id, "original_name": filename}
         if auto_process:
             config["job"] = ProcessingJob().model_dump(mode="json")
         asset = await assets.create_asset(Asset(
@@ -91,7 +103,8 @@ async def upload_data(request: Request, project_id: int, file: UploadFile,
 async def enqueue(request: Request, project_id: int, options: ProcessRequest):
     if not options.file_id or options.do_reset:
         raise HTTPException(422, "Specify one file_id for background processing")
-    result = await request.app.imports.jobs.enqueue(project_id, options)
+    async with request.app.index.publication:
+        result = await request.app.imports.jobs.enqueue(project_id, options)
     if result is None:
         raise HTTPException(404, "Document not found")
     request.app.imports.wake.set()
@@ -99,7 +112,8 @@ async def enqueue(request: Request, project_id: int, options: ProcessRequest):
 
 
 async def _job(request, project_id, job_id, action=None):
-    result = await request.app.imports.jobs.find(project_id, job_id, action)
+    async with request.app.index.publication:
+        result = await request.app.imports.jobs.find(project_id, job_id, action)
     if result is None:
         raise HTTPException(404, "Import job not found")
     if action == "retry":
@@ -114,7 +128,8 @@ async def job_status(request: Request, project_id: int, job_id: UUID):
 
 @data_router.get("/jobs/{project_id}")
 async def list_jobs(request: Request, project_id: int):
-    return {"jobs": await request.app.imports.jobs.list_jobs(project_id)}
+    async with request.app.index.publication:
+        return {"jobs": await request.app.imports.jobs.list_jobs(project_id)}
 
 
 @data_router.post("/jobs/{project_id}/{job_id}/cancel")
@@ -140,6 +155,17 @@ async def process_endpoint(request: Request, project_id: int, process_request: P
         if not files:
             return error_response(ResponseSignal.NO_FILES_ERROR.value)
 
+    ids = {asset.asset_id for asset in files}
+    if request.app.manual_imports.intersection(ids):
+        raise HTTPException(409, "Manual import already in progress")
+    request.app.manual_imports.update(ids)
+    try:
+        return await _process_files(request, project_id, process_request, files)
+    finally:
+        request.app.manual_imports.difference_update(ids)
+
+
+async def _process_files(request, project_id, process_request, files):
     controller = ProcessController(project_id)
     records, manifests = [], {}
     totals = dict.fromkeys(ProcessingResult.model_fields, 0)
