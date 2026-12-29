@@ -35,26 +35,38 @@ namespace AIStudyAssistant
         public bool processed;
         public bool? indexed;
         public bool IndexAvailable { get; set; }
+        public bool RebuildRequired { get; set; }
         public bool Pdf { get { return file_id.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase); } }
         public string Type { get { return Pdf ? "PDF" : "TXT"; } }
         public string Title { get { return title; } }
         public bool Active { get { return job != null && job.Active; } }
         public bool CanOpen { get { return processed && page_count.GetValueOrDefault() > 0; } }
-        public string Details
+        public string FileSize
         {
             get
             {
-                string bytes = size < 1048576 ? Math.Max(1, size / 1024) + " KB" : (size / 1048576.0).ToString("0.0") + " MB";
-                if (Active && job.total_pages > 0)
-                    return "Page " + job.completed_pages + " of " + job.total_pages + "   ·   " + job.saved_images + " images saved";
-                return bytes + (!CanOpen ? "" : "    ·    " + page_count + (page_count == 1 ? " page" : " pages")
-                    + "    ·    " + image_count + (image_count == 1 ? " image" : " images"));
+                return Type + " · " + (size < 1048576 ? Math.Max(1, size / 1024) + " KB" : (size / 1048576.0).ToString("0.0") + " MB");
             }
         }
+        public string PageLabel { get { return page_count.HasValue ? page_count + "p" : ""; } }
+        public string PageDetails
+        {
+            get
+            {
+                if (Active && job.total_pages > 0) return job.completed_pages + " / " + job.total_pages + " pages · " + job.saved_images + " images";
+                if (!CanOpen) return "—";
+                return page_count + (page_count == 1 ? " page" : " pages") + " · " + image_count + (image_count == 1 ? " image" : " images");
+            }
+        }
+        public bool QuickAction { get { return Action != "Reprocess"; } }
+        public bool UnknownProgress { get { return !Active || job.total_pages == 0 || job.status == "indexing"; } }
+        public double Progress { get { return UnknownProgress ? 0 : 100.0 * job.completed_pages / job.total_pages; } }
+        public string Subtitle { get { return Status == "Failed" ? Reason : "asset_" + asset_id + " · " + Status; } }
         public string Status
         {
             get
             {
+                if (RebuildRequired && indexed == true && !Active) return "Rebuild index";
                 if (job == null) return CanOpen ? "Available" : "Uploaded";
                 switch (job.status)
                 {

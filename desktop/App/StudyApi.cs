@@ -84,7 +84,7 @@ namespace AIStudyAssistant
         public string[] ocr_languages;
     }
     public sealed class ProjectList { public ProjectItem[] projects; }
-    public sealed class DocumentList { public DocumentItem[] documents; }
+    public sealed class DocumentList { public DocumentItem[] documents; public bool requires_rebuild; }
     public sealed class Job
     {
         public int total_pages, completed_pages, saved_images, embedded_chunks, asset_id;
@@ -122,12 +122,19 @@ namespace AIStudyAssistant
     }
     public sealed class Results { public Hit[] results; }
     public sealed class Answer { public string answer; public Hit[] citations, sources; }
-    public sealed class Hit
+    public sealed class Hit : Observable
     {
+        bool active;
+        public bool Active
+        {
+            get { return active; }
+            set { if (active != value) { active = value; Notify("Active"); } }
+        }
         public int asset_id, page_number, number;
         public string title, excerpt;
         public string[] image_ids, placement_ids;
         public string Label { get { return (number > 0 ? "[" + number + "]  " : "") + title + "   ·   Page " + page_number; } }
+        public string Placement { get { return placement_ids == null ? "" : String.Join(" · ", placement_ids); } }
         public string Excerpt { get { return excerpt; } }
     }
 }

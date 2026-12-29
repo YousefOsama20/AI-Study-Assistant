@@ -109,6 +109,9 @@ class DesktopTests
             w.ThemeChoice.SelectedItem = "Dark";
             await Capture(w,"dark-reader");
             Check(BackendClient.Preference("Theme", "") == "Dark", "theme saved");
+            var clickTab = System.Windows.Controls.Primitives.ButtonBase.ClickEvent;
+            w.TextTab.RaiseEvent(new RoutedEventArgs(clickTab));
+            Check(w.PageText.IsVisible, "text inspector");
             w.NativeOnly.IsChecked = true;
             w.NativeOnly.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Check(w.PageText.Text.Contains("Solar energy") && !w.PageText.Text.Contains("482"), "native text only");
@@ -121,12 +124,28 @@ class DesktopTests
             await w.AskQuestion();
             var answer = w.Model.Messages.Single();
             Check(answer.Reply.Contains("482") && answer.Links.Single().page_number == 2, "answer citation");
-            await Capture(w, "chat");
             await w.Follow(answer.Links.Single());
+            await Capture(w, "chat");
+            w.ChatNav.RaiseEvent(new RoutedEventArgs(clickTab));
+            w.SourceTab.RaiseEvent(new RoutedEventArgs(clickTab));
+            Check(w.ReaderSources.IsVisible && w.ReaderSources.Items.Count == 1, "reader sources");
+            w.ChatNav.RaiseEvent(new RoutedEventArgs(clickTab));
+            w.Width = 960;
+            w.Height = 620;
+            await Capture(w, "compact");
+            w.Width = 1296;
+            w.Height = 900;
+            Check(w.Reader.IsVisible && w.ChatPanel.IsVisible && !w.DetailsPanel.IsVisible, "chat beside page");
             Check(w.ImagePreview.Source != null && w.PageText.Text.Contains("482"), "image citation");
             w.CloseReader(null,null);
             w.SetSection("Settings");
             await Capture(w, "settings");
+            w.EmbedProvider.SelectedItem = "OpenRouter";
+            w.UpdateLayout();
+            Check(w.TestEmbedding.Visibility == Visibility.Visible && w.EmbedModel.Text == "openai/text-embedding-3-small"
+                && w.Dimensions.Text == "1536", "OpenRouter embedding defaults " + w.TestEmbedding.Visibility +
+                " " + w.EmbedModel.Text + " " + w.Dimensions.Text);
+            Check(w.ChatProvider.Text == "OpenAI", "independent chat provider");
             w.ChatProvider.SelectedItem = "OpenRouter";
             w.ChatModel.Text = "openai/gpt-4o-mini";
             w.English.IsChecked = true;
@@ -136,6 +155,8 @@ class DesktopTests
             for (int i = 0; i < 950 && !w.Shell.IsEnabled && !w.RetryStart.IsVisible; i++) await Task.Delay(100);
             Check(w.Shell.IsEnabled, "offline restart " + w.Problem.Text);
             Check(w.ChatProvider.Text == "OpenRouter" && w.ChatModel.Text == "openai/gpt-4o-mini", "provider restart");
+            Check(w.EmbedProvider.Text == "OpenRouter" && w.EmbedModel.Text == "openai/text-embedding-3-small",
+                "embedding settings restart");
             Check(w.Model.Documents.Any(d => d.Pdf && d.indexed == true), "retained index");
             var state = await w.Api.Get<Ready>("ready");
             Check(state.ocr && state.language == "en" && !state.embeddings && !state.generation, "offline settings");

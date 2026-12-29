@@ -74,6 +74,11 @@ namespace AIStudyAssistant
         {
             string prompt = Question.Text.Trim();
             if (asking || prompt.Length == 0) return;
+            if (rebuildRequired)
+            {
+                Notify("Use Rebuild index in Library before asking a question.");
+                return;
+            }
             if (!Model.Documents.Any(d => d.indexed == true))
             {
                 Notify("Use Index next to a document in the library before asking a question.");
@@ -91,6 +96,7 @@ namespace AIStudyAssistant
                     Links = result.citations != null && result.citations.Length > 0 ? result.citations : result.sources
                 });
                 if (Question.Text.Trim() == prompt) Question.Clear();
+                RefreshSources();
                 Transcript.ScrollToEnd();
             }
             finally { asking = false; UpdateChat(); }

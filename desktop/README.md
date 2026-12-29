@@ -4,9 +4,9 @@ Open [AIStudyAssistant.sln](AIStudyAssistant.sln) or run `.\desktop\build.ps1 -R
 
 ## Use the application
 
-- **Library** creates, renames and switches projects. Import PDF or TXT files by dropping them onto the window or choosing them from disk. Select a document title to read it. You can cancel active imports, retry failed jobs or delete a document after it stops.
+- **Library** creates, renames and switches projects. Import PDF or TXT files by dropping them onto the window or choosing them from disk. Select **Open reader** or a document title to read it. Use **Index pending** to queue all documents waiting for embeddings. Right-click a row for **Reprocess**. Select the Miftah logo to return to the library. You can cancel active imports, retry failed jobs or delete a document after it stops.
 - **Reader** shows nearby page thumbnails, a zoomable page preview and a text inspector. Select a picture on the page or in the image picker to inspect its OCR text and confidence. Use **Show native text only** to compare the original text layer with the merged page.
-- **Search** matches all entered words on the same page. Open a result to see the matching page. **AI chat** sends each question independently and links the answer to source pages and images. Messages are kept in memory for the selected project.
+- **Search** matches all entered words on the same page. Open a result to see the matching page. **Ask** opens beside the document and sends each question independently. Select a citation to open its page, then select **Ask** again to return to the **Text**, **Images** and **Sources** tabs. Messages are kept in memory for the selected project.
 - **Settings** saves English, Arabic or bilingual OCR and Windows-protected provider keys. Saving restarts the local child process. Select **Index** on local documents after configuring embeddings. Remote AI features can incur provider charges.
 
 | Shortcut | Action |
@@ -17,7 +17,9 @@ Open [AIStudyAssistant.sln](AIStudyAssistant.sln) or run `.\desktop\build.ps1 -R
 | Ctrl++ / Ctrl+− | Zoom in / out |
 | Esc | Leave the reader or dismiss the project dialog |
 
-Settings offers OpenAI, OpenRouter, Cohere and Gemini for answers. Enter the model ID for your selected provider. **Test connection** sends a short test prompt to the selected OpenRouter model. Changing the chat model preserves document indexes. If you change the embedding model, use its matching dimension and rebuild the affected indexes. Windows protects provider keys for the signed-in account.
+Settings offers OpenAI, OpenRouter, Cohere and Gemini for answers. Enter the model ID for your selected provider. **Test chat** sends a short test prompt to the selected OpenRouter chat model. Changing the chat model preserves document indexes. If you change the embedding model, use its matching dimension and rebuild the affected indexes. Windows protects provider keys for the signed-in account.
+
+To use OpenRouter for embeddings, choose **OpenRouter** under Embedding provider and enter its API key. The default is `openai/text-embedding-3-small` with 1536 dimensions. **Test embedding** sends a short sample and fills in the returned dimension count. Save and restart. If the library shows **Rebuild index**, confirm the rebuild for that project to send its stored text to the configured provider. Offline search remains available during a model change.
 
 **Appearance** follows Windows by default. Light and Dark take effect immediately. The PDF and its embedded images retain their original colors.
 

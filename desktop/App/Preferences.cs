@@ -21,7 +21,7 @@ namespace AIStudyAssistant
                 SystemEvents.UserPreferenceChanged += WindowsChanged;
                 Closed += delegate { SystemEvents.UserPreferenceChanged -= WindowsChanged; };
                 ChatProvider.ItemsSource = new[] { "OpenAI", "OpenRouter", "Gemini", "Cohere" };
-                EmbedProvider.ItemsSource = new[] { "Cohere", "OpenAI", "Gemini" };
+                EmbedProvider.ItemsSource = new[] { "Cohere", "OpenAI", "Gemini", "OpenRouter" };
             }
             foreach (string name in ChatProvider.Items)
                 if (name.ToUpperInvariant() == BackendClient.Preference("GENERATION_BACKEND", "OPENAI"))
@@ -53,6 +53,27 @@ namespace AIStudyAssistant
             ChatModel.Text = BackendClient.Preference(provider + "-model", choices[0]);
         }
 
+        void ChooseEmbedding(object sender, SelectionChangedEventArgs args)
+        {
+            string provider = EmbedProvider.SelectedItem as string;
+            if (provider == null) return;
+            TestEmbedding.Visibility = ShowIf(provider == "OpenRouter");
+            string model = "embed-multilingual-light-v3.0";
+            string size = "384";
+            if (provider == "OpenRouter" || provider == "OpenAI")
+            {
+                model = (provider == "OpenRouter" ? "openai/" : "") + "text-embedding-3-small";
+                size = "1536";
+            }
+            if (provider == "Gemini")
+            {
+                model = "gemini-embedding-001";
+                size = "3072";
+            }
+            EmbedModel.Text = BackendClient.Preference(provider + "-embedding", model);
+            Dimensions.Text = BackendClient.Preference(provider + "-dimensions", size);
+        }
+
         void SaveProviders()
         {
             int size;
@@ -62,6 +83,8 @@ namespace AIStudyAssistant
             BackendClient.Remember("GENERATION_BACKEND", ChatProvider.Text.ToUpperInvariant());
             BackendClient.Remember("GENERATION_MODEL_ID", ChatModel.Text);
             BackendClient.Remember(ChatProvider.Text + "-model", ChatModel.Text);
+            BackendClient.Remember(EmbedProvider.Text + "-embedding", EmbedModel.Text);
+            BackendClient.Remember(EmbedProvider.Text + "-dimensions", Dimensions.Text);
             BackendClient.Remember("EMBEDDING_BACKEND", EmbedProvider.Text.ToUpperInvariant());
             BackendClient.Remember("EMBEDDING_MODEL_ID", EmbedModel.Text);
             BackendClient.Remember("EMBEDDING_MODEL_SIZE", Dimensions.Text);
@@ -75,25 +98,53 @@ namespace AIStudyAssistant
 
         async void TestRouter(object sender, RoutedEventArgs e)
         {
-            if (ChatProvider.Text != "OpenRouter") { Notify("Select OpenRouter and enter the model ID first."); return; }
+            bool embedding = sender == TestEmbedding;
+            string provider = embedding ? EmbedProvider.Text : ChatProvider.Text;
+            string model = (embedding ? EmbedModel.Text : ChatModel.Text).Trim();
+            if (provider != "OpenRouter" || model.Length == 0)
+            {
+                Notify("Select OpenRouter and enter the model ID first.");
+                return;
+            }
             try
             {
                 string key = RouterKey.Password.Trim();
                 if (key.Length == 0) key = BackendClient.ReadRouterKey();
                 if (key.Length == 0) { Notify("Enter an OpenRouter key."); return; }
-                var payload = new { model = ChatModel.Text.Trim(), max_tokens = 8,
+                object payload = new { model, max_tokens = 8,
                     messages = new[] { new { role = "user", content = "Reply OK" } } };
+                if (embedding)
+                {
+                    var request = new System.Collections.Generic.Dictionary<string, object> {
+                        { "model", model }, { "input", "Miftah connection test" }, { "encoding_format", "float" }
+                    };
+                    if (model.StartsWith("perplexity/", StringComparison.Ordinal)) request["input_type"] = "query";
+                    payload = request;
+                }
                 var json = new JavaScriptSerializer();
                 using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) })
                 {
                     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                    using (var response = await http.PostAsync("https://openrouter.ai/api/v1/chat/completions",
+                    string endpoint = embedding ? "embeddings" : "chat/completions";
+                    using (var response = await http.PostAsync("https://openrouter.ai/api/v1/" + endpoint,
                         new StringContent(json.Serialize(payload), Encoding.UTF8, "application/json")))
                     {
                         switch ((int)response.StatusCode)
                         {
                             case 200:
                                 var result = json.Deserialize<RouterResponse>(await response.Content.ReadAsStringAsync());
+                                if (embedding)
+                                {
+                                    var vector = result.data == null || result.data.Length == 0 ? null : result.data[0].embedding;
+                                    if (vector == null || vector.Length == 0)
+                                        Notify("The model returned no embedding.");
+                                    else if (EmbedProvider.Text == provider && EmbedModel.Text.Trim() == model)
+                                    {
+                                        Dimensions.Text = vector.Length.ToString();
+                                        Notify("Embedding test passed. " + vector.Length + " dimensions.");
+                                    }
+                                    break;
+                                }
                                 Notify(result.choices != null && result.choices.Length > 0 ? "Connection successful." : "Model returned no answer.");
                                 break;
                             case 401: case 403: Notify("Invalid key or access denied."); break;
@@ -108,7 +159,12 @@ namespace AIStudyAssistant
             catch (Exception) { Notify("Connection failed. Check your network and API key."); }
         }
 
-        sealed class RouterResponse { public object[] choices { get; set; } }
+        sealed class RouterResponse
+        {
+            public object[] choices { get; set; }
+            public Embedding[] data { get; set; }
+        }
+        sealed class Embedding { public double[] embedding { get; set; } }
 
         void WindowsChanged(object sender, UserPreferenceChangedEventArgs args)
         {
@@ -128,19 +184,48 @@ namespace AIStudyAssistant
             bool dark = choice == "Dark" || (choice == "System" &&
                 Equals(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1), 0));
             var palette = new[] {
-                new[] { "Ink", "#171924", "#F7F5F1" }, new[] { "Muted", "#52636B", "#C3CBD0" },
-                new[] { "Surface", "#FFFFFF", "#272A36" }, new[] { "Workspace", "#F6F8F9", "#171924" },
-                new[] { "Line", "#CBD5DA", "#525866" }, new[] { "Teal", "#28686A", "#FFBC4A" },
-                new[] { "Tint", "#E1EFEE", "#30494C" }, new[] { "Danger", "#982F20", "#FFAC9B" },
+                new[] { "OnPrimary", "#FFFFFF", "#002021" },
+                new[] { "Ink", "#20272C", "#F5D9A0" }, new[] { "Muted", "#3E4949", "#BEC9C9" },
+                new[] { "Surface", "#F3F6F8", "#20272C" }, new[] { "Workspace", "#FBFCFF", "#050505" },
+                new[] { "Line", "#BEC9C9", "#3E4949" }, new[] { "Teal", "#237D80", "#69ADA5" },
+                new[] { "Tint", "#E1EFEE", "#283233" }, new[] { "Danger", "#982F20", "#FFAC9B" },
                 new[] { "StatusIdle", "#EDF2F4", "#404452" },
                 new[] { "StatusReady", "#D9F2E9", "#20524D" },
                 new[] { "StatusActive", "#DEEBFA", "#2B4463" },
                 new[] { "StatusReview", "#FFF0D5", "#654520" },
                 new[] { "StatusError", "#FDE3DD", "#672D33" },
-                new[] { "CanvasBrush", "#E6ECEE", "#11131B" }
+                new[] { "CanvasBrush", "#EBF2F8", "#252D33" }
             };
             foreach (var entry in palette)
                 Application.Current.Resources[entry[0]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(entry[dark ? 2 : 1]));
+            Highlight(LightButton, !dark);
+            Highlight(DarkButton, dark);
+            UpdateNavigation();
+        }
+
+        void QuickTheme(object sender, RoutedEventArgs e)
+        {
+            ThemeChoice.SelectedItem = sender == LightButton ? "Light" : "Dark";
+        }
+
+        void DiscardSettings(object sender, RoutedEventArgs e)
+        {
+            foreach (var box in new[] { RouterKey, GeminiKey, GenerateKey, EmbedKey }) box.Clear();
+            LoadSettings();
+        }
+
+        static void Highlight(Button control, bool active)
+        {
+            if (active)
+            {
+                control.Background = new SolidColorBrush(Color.FromRgb(245, 217, 160));
+                control.Foreground = new SolidColorBrush(Color.FromRgb(32, 39, 44));
+            }
+            else
+            {
+                control.ClearValue(BackgroundProperty);
+                control.ClearValue(ForegroundProperty);
+            }
         }
     }
 }

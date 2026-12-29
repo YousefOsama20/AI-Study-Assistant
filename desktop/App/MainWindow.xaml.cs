@@ -33,6 +33,7 @@ namespace AIStudyAssistant
         {
             InitializeComponent();
             DataContext = Model;
+            SizeChanged += delegate { ArrangeWorkspace(); };
             poll.Tick += Tick;
             banner.Tick += Dismiss;
             Location.Text = BackendClient.LibraryPath;
@@ -58,8 +59,9 @@ namespace AIStudyAssistant
                 if (closing) return;
                 Api = new StudyApi(host.Http);
                 ready = await Api.Get<Ready>("ready");
-                SizeNote.Text = "PDF or TXT   ·   Up to " + ready.file_limit_mb + " MB per file";
-                Connection.Text = "Local library connected";
+                SizeNote.Text = "PDF or UTF-8 TXT up to " + ready.file_limit_mb + " MB";
+                ImportHint.Text = "Limit " + ready.file_limit_mb + " MB per file · " + (ready.language == "en+ar" ? "English & Arabic" : ready.language == "en" ? "English" : "Arabic") + " OCR · Automatic processing";
+                Connection.Text = "Local ready";
                 Dot.Fill = Brushes.MediumAquamarine;
                 LoadSettings();
                 await LoadProjects(Id);
@@ -129,7 +131,7 @@ namespace AIStudyAssistant
             await SwitchProject(selected);
         }
 
-        bool picking;
+        bool picking, rebuildRequired;
         void ReturnToProject(object sender, MouseButtonEventArgs args)
         {
             var item = ItemsControl.ContainerFromElement(Projects, args.OriginalSource as DependencyObject) as ListBoxItem;
@@ -144,9 +146,11 @@ namespace AIStudyAssistant
 
         internal async Task SwitchProject(ProjectItem selected)
         {
+            if (book != null) CloseReader(null, null);
             revision++;
             bool changed = Id != (selected == null ? 0 : selected.project_id);
             Model.Selected = selected;
+            rebuildRequired = false;
             Model.Documents.Clear();
             Filter.Clear();
             if (changed)
@@ -167,8 +171,13 @@ namespace AIStudyAssistant
             if (Model.Selected == null) return;
             var list = await Api.Get<DocumentList>("projects/" + id + "/documents");
             if (id != Id || sequence != refresh) return;
+            rebuildRequired = list.requires_rebuild;
             Model.Documents = list.documents.ToList();
-            foreach (var doc in Model.Documents) doc.IndexAvailable = ready.embeddings;
+            foreach (var doc in Model.Documents)
+            {
+                doc.IndexAvailable = ready.embeddings;
+                doc.RebuildRequired = rebuildRequired;
+            }
             Model.Selected.Count = list.documents.Length;
             ShowDocuments();
         }
@@ -193,49 +202,145 @@ namespace AIStudyAssistant
         void ShowDocuments()
         {
             bool any = Model.Documents.Count > 0;
-            Welcome.Visibility = ShowIf(!any);
             FileList.Visibility = ShowIf(any);
-            FileCount.Text = Model.Documents.Count + (Model.Documents.Count == 1 ? " document" : " documents");
-            Files.ItemsSource = Model.Filter(Filter.Text);
-            WelcomeText.Text = Model.Selected == null ? "Choose or drop files to start a project on this PC."
-                : "Drop PDF or TXT files here, or browse your computer.";
+            RailFiles.ItemsSource = Model.Documents;
+            FilterFiles(null, null);
+            WelcomeText.Text = Model.Selected == null ? "Choose files to start your first project on this PC."
+                : "Drop lecture PDFs or UTF-8 notes to extract text, index screenshots, and search offline.";
             UpdateHeader();
         }
 
         void FilterFiles(object sender, TextChangedEventArgs e)
         {
-            if (Files != null) Files.ItemsSource = Model.Filter(Filter.Text);
+            if (Files == null) return;
+            var matches = Model.Filter(Filter.Text).ToList();
+            Files.ItemsSource = matches;
+            EmptyFilter.Visibility = ShowIf(matches.Count == 0);
+            FilterHint.Visibility = ShowIf(Filter.Text.Length == 0);
+            int active = Model.Documents.Count(d => d.Active);
+            FileCount.Text = matches.Count + (matches.Count == 1 ? " document" : " documents") +
+                (active == 0 ? "" : " · " + active + (active == 1 ? " active job" : " active jobs"));
         }
 
         void UpdateHeader()
         {
-            bool library = section == "Library";
-            AddProject.Visibility = ShowIf(library && Model.Documents.Count == 0);
-            Import.Visibility = ShowIf(library && Model.Documents.Count > 0);
-            RemoveProject.Visibility = Rename.Visibility = ShowIf(library && Model.Selected != null);
-            TitleText.Text = library ? Model.Heading : section == "Chat" ? "AI chat" : section;
-            Eyebrow.Text = section == "Settings" || Model.Selected == null ? "WORKSPACE" :
-                library ? "PROJECT LIBRARY" : Model.Heading;
+            bool selected = Model.Selected != null;
+            ProjectActions.Visibility = Rename.Visibility = IndexPending.Visibility = ShowIf(selected);
+            IndexPending.Content = rebuildRequired ? "Rebuild index" : "Index pending";
+            IndexPending.ToolTip = rebuildRequired ? "Rebuild with the selected embedding model" : "Index files waiting for embeddings";
+            IndexPending.IsEnabled = rebuildRequired || Model.Documents.Any(d => d.job != null && d.job.status == "awaiting_index");
+            TitleText.Text = selected ? Model.Heading + " Library" : "Document Library";
+            Eyebrow.Text = selected && section != "Settings" ? "/   " + Model.Heading + "  /" : "/";
+            BookTitle.Text = book != null ? book.title : section == "Settings" ? "Settings & Provider Configuration" :
+                section == "Library" ? "Document Library" : section == "Chat" ? "Ask" : "Search";
+            InProject.Text = "IN " + Model.Heading.ToUpperInvariant();
+            if (ready != null && host != null && !host.Exited)
+                Connection.Text = section == "Chat" && ready.embeddings && ready.generation ? "AI ready" : "Local ready";
+            AskTitle.Text = "Ask " + Model.Heading;
+            QuestionHint.Text = "Ask a question about " + Model.Heading + "…";
+            int indexed = rebuildRequired ? 0 : Model.Documents.Count(d => d.indexed == true);
+            AskCounts.Text = rebuildRequired ? "Rebuild index in Library" : indexed + " indexed · " + Model.Documents.Count(d => d.CanOpen && d.indexed != true) + " local only";
+            UpdateNavigation();
         }
 
-        void Navigate(object sender, RoutedEventArgs e) { SetSection((string)((Button)sender).Tag); }
-        internal void SetSection(string page)
+        void UpdateNavigation()
         {
-            if (Model.Selected == null && (page == "Search" || page == "Chat"))
+            foreach (var nav in new[] { SearchNav, ChatNav, SettingsNav })
+                Highlight(nav, (string)nav.Tag == section);
+        }
+
+        async void Navigate(object sender, RoutedEventArgs e)
+        {
+            string target = (string)((Button)sender).Tag;
+            if (target == "Chat" && section == "Chat")
+            {
+                section = "Library";
+                ArrangeWorkspace();
+                UpdateHeader();
+                return;
+            }
+            SetSection(target);
+            if (section == "Chat" && book == null)
+            {
+                var first = Model.Documents.FirstOrDefault(d => d.CanOpen);
+                if (first != null) await Guard(() => Read(first, 1));
+            }
+        }
+
+        void ArrangeWorkspace()
+        {
+            bool chat = section == "Chat";
+            bool narrow = ActualWidth < 1140;
+            Rail.Width = new GridLength(narrow ? 175 : 232);
+            DetailsPanel.Width = narrow ? 270 : 344;
+            ChatPanel.Width = book == null ? Double.NaN : narrow ? 310 : 392;
+            Grid.SetColumn(ChatPanel, book == null ? 0 : 1);
+            PageRail.Visibility = ShowIf(!chat && !narrow);
+            PrevButton.Content = narrow ? "‹" : "Previous";
+            NextButton.Content = narrow ? "›" : "Next";
+            DetailsPanel.Visibility = ShowIf(!chat);
+            DocumentRail.Visibility = ShowIf(book != null || chat);
+            LibraryPanel.Visibility = ShowIf(book == null && !chat && section == "Library");
+            ChatPanel.Visibility = ShowIf(chat);
+            SearchPanel.Visibility = ShowIf(section == "Search" && book == null);
+            SettingsPanel.Visibility = ShowIf(section == "Settings");
+            Reader.Visibility = ShowIf(book != null);
+            BackButton.Content = section == "Search" ? "←  Results" : "←  Back";
+        }
+
+        internal void SetSection(string target)
+        {
+            if (Model.Selected == null && (target == "Search" || target == "Chat"))
             {
                 Notify("Create a project or add a document first.");
                 return;
             }
-            section = page;
-            foreach (var nav in new[] { LibraryNav, SearchNav, ChatNav, SettingsNav })
-                nav.Background = (string)nav.Tag == page ? (Brush)FindResource("Selected") : Brushes.Transparent;
-            LibraryPanel.Visibility = ShowIf(page == "Library");
-            SearchPanel.Visibility = ShowIf(page == "Search");
-            ChatPanel.Visibility = ShowIf(page == "Chat");
-            SettingsPanel.Visibility = ShowIf(page == "Settings");
+            if (book != null && target != "Chat")
+                CloseReader(null, null);
+            section = target;
+            ArrangeWorkspace();
             UpdateHeader();
-            if (page == "Search") Query.Focus();
-            if (page == "Chat") { UpdateChat(); Question.Focus(); }
+            if (target == "Search") Query.Focus();
+            if (target == "Chat") { UpdateChat(); Question.Focus(); }
+        }
+
+        async void IndexAll(object sender, RoutedEventArgs e)
+        {
+            if (!ready.embeddings) { SetSection("Settings"); Notify("Configure embeddings to start indexing."); return; }
+            int project = Id;
+            if (rebuildRequired)
+            {
+                if (Model.Documents.Any(d => d.Active)) { Notify("Wait for imports to finish."); return; }
+                string model = BackendClient.Preference("EMBEDDING_MODEL_ID", "");
+                if (!await ShowMessage("Rebuild index", "Send this project's stored text to the configured embedding provider " +
+                    "to rebuild the index with " + model + "? Provider fees may apply.", "Rebuild index")) return;
+                IndexPending.IsEnabled = false;
+                await Guard(async () => {
+                    Notify("Rebuilding the project index…");
+                    await Api.Post<object>("nlp/index/push/" + project, new { do_reset = 1 });
+                    await RefreshDocuments();
+                    Notify("Index rebuilt.");
+                });
+                UpdateHeader();
+                return;
+            }
+            IndexPending.IsEnabled = false;
+            await Guard(async () => {
+                foreach (var item in Model.Documents.Where(d => d.Action == "Index").ToList())
+                {
+                    if (Id != project) break;
+                    await RunJob(item);
+                }
+            });
+            UpdateHeader();
+        }
+
+        void ClearChat(object sender, RoutedEventArgs e)
+        {
+            revision++;
+            Model.Messages.Clear();
+            ReaderSources.ItemsSource = null;
+            SourceHint.Visibility = Visibility.Visible;
         }
 
         TaskCompletionSource<bool> decision;
@@ -337,6 +442,7 @@ namespace AIStudyAssistant
                 new[] { ".pdf", ".txt" }.Contains(Path.GetExtension(p).ToLowerInvariant())).ToArray();
             if (allowed.Length == 0) throw new InvalidDataException("Choose PDF or TXT files.");
             if (Model.Selected == null) await SetName("My studies", false);
+            if (book != null) CloseReader(null, null);
             SetSection("Library");
             Filter.Clear();
             int id = Id;
@@ -353,13 +459,18 @@ namespace AIStudyAssistant
 
         async void JobAction(object sender, RoutedEventArgs e)
         {
-            var item = (DocumentItem)((Button)sender).DataContext;
+            var item = (DocumentItem)((FrameworkElement)sender).DataContext;
             await Guard(() => RunJob(item));
         }
 
         internal async Task RunJob(DocumentItem item)
         {
             int id = Id;
+            if (item.Action == "Index" && rebuildRequired)
+            {
+                Notify("Use Rebuild index for this project first.");
+                return;
+            }
             if (item.Action == "Index" && !ready.embeddings)
             {
                 Notify("Configure embeddings in Settings to index documents. Offline search is already available.");
@@ -472,7 +583,10 @@ namespace AIStudyAssistant
             if (loading || closing || Busy.IsVisible) return;
             if (Shade.IsVisible) { if (e.Key == Key.Escape) DismissDialog(null, null); return; }
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-            if (Reader.IsVisible)
+            if (ctrl && e.Key == Key.K) SetSection("Search");
+            else if (ctrl && e.Key == Key.O) ChooseFiles(null, null);
+            else if (ctrl && e.Key == Key.N) NewProject(null, null);
+            else if (Reader.IsVisible)
             {
                 if (e.Key == Key.Escape) CloseReader(null, null);
                 else if (e.Key == Key.PageDown) Next(null, null);
@@ -481,9 +595,6 @@ namespace AIStudyAssistant
                 else if (ctrl && (e.Key == Key.Subtract || e.Key == Key.OemMinus)) Smaller(null, null);
                 else return;
             }
-            else if (ctrl && e.Key == Key.O) ChooseFiles(null, null);
-            else if (ctrl && e.Key == Key.K) SetSection("Search");
-            else if (ctrl && e.Key == Key.N) NewProject(null, null);
             else return;
             e.Handled = true;
         }

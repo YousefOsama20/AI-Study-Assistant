@@ -54,8 +54,8 @@ namespace AIStudyAssistant
             book = item;
             current = number;
             page = null;
-            Shell.Visibility = Visibility.Collapsed;
-            Reader.Visibility = Visibility.Visible;
+            ArrangeWorkspace();
+            UpdateHeader();
             BookTitle.Text = item.title;
             PageBox.Text = number.ToString();
             PageTotal.Text = "/ " + item.page_count;
@@ -90,6 +90,13 @@ namespace AIStudyAssistant
                 }
             }
             page = data;
+            PrevButton.IsEnabled = current > 1;
+            NextButton.IsEnabled = current < book.page_count;
+            RefreshSources();
+            foreach (var message in Model.Messages)
+                foreach (var hit in message.Links ?? new Hit[0])
+                    hit.Active = hit == source;
+            SelectTab(data.images != null && data.images.Length > 0 ? "Images" : "Text");
             LoadEquation("");
             PlainPage.Visibility = ShowIf(!item.Pdf);
             PlainPage.Text = item.Pdf ? "" : data.text;
@@ -97,6 +104,7 @@ namespace AIStudyAssistant
             NativeOnly.IsChecked = false;
             NativeOnly.Visibility = ShowIf(data.text_blocks != null && data.ocr_blocks != null);
             PageText.Text = data.text;
+            ImageTab.Content = data.images != null && data.images.Length > 0 ? "Images" : "OCR";
             Review.Text = data.needs_ocr_review ? "Review the recognized text against the original." :
                 (data.ocr_blocks != null && data.ocr_blocks.Length > 0 ? "Text recognition complete" : "");
             Review.SetResourceReference(TextBlock.ForegroundProperty, data.needs_ocr_review ? "Danger" : "Teal");
@@ -142,9 +150,9 @@ namespace AIStudyAssistant
             for (int i = start; i <= end; i++)
             {
                 var content = new StackPanel();
-                var image = new Image { Width = 76, Height = 91, Stretch = Stretch.Uniform };
+                var image = new Image { Width = 56, Height = 78, Stretch = Stretch.Uniform };
                 if (book.Pdf) { content.Children.Add(image); slots.Add(i, image); }
-                content.Children.Add(new TextBlock { Text = "Page " + i, HorizontalAlignment = HorizontalAlignment.Center });
+                content.Children.Add(new TextBlock { Text = i.ToString(), HorizontalAlignment = HorizontalAlignment.Center });
                 var button = new Button { Tag = i, Margin = new Thickness(0,4,0,4), Padding = new Thickness(5),
                     Content = content, BorderThickness = new Thickness(2) };
                 if (current == i) button.SetResourceReference(Button.BorderBrushProperty, "Teal");
@@ -204,7 +212,7 @@ namespace AIStudyAssistant
             var selected = Pictures.SelectedItem as Picture;
             if (Mark.IsChecked == true)
             {
-                var highlighter = new SolidColorBrush(Color.FromArgb(92, 255, 193, 57));
+                var highlighter = new SolidColorBrush(Color.FromArgb(92, 248, 197, 83));
                 foreach (var word in page.ocr_blocks ?? new OcrWord[0])
                 {
                     if (selected != null && word.placement_ids != null && word.placement_ids.Length > 0
@@ -218,7 +226,7 @@ namespace AIStudyAssistant
             {
                 var frame = Box(picture.bounding_box);
                 frame.Fill = Brushes.Transparent;
-                frame.Stroke = selected == picture ? (Brush)FindResource("Teal") : Brushes.Transparent;
+                if (selected == picture) frame.SetResourceReference(Shape.StrokeProperty, "Teal");
                 frame.StrokeThickness = 2;
                 frame.ToolTip = picture.ToString();
                 frame.Cursor = Cursors.Hand;
@@ -256,6 +264,32 @@ namespace AIStudyAssistant
             var bytes = await Api.Bytes("data/images/" + Id + "/" + Uri.EscapeDataString(book.file_id) + "/" + picture.image_id);
             var bitmap = await Task.Run(() => Decode(bytes, 520));
             if (ticket == generation && picture == Pictures.SelectedItem) ImagePreview.Source = bitmap;
+        }
+
+        void RefreshSources()
+        {
+            var links = Model.Messages.SelectMany(m => m.Links ?? new Hit[0]).ToArray();
+            ReaderSources.ItemsSource = links;
+            SourceHint.Visibility = ShowIf(links.Length == 0);
+        }
+
+        void ChooseTab(object sender, RoutedEventArgs e)
+        {
+            SelectTab((string)((Button)sender).Tag);
+        }
+
+        void SelectTab(string tab)
+        {
+            foreach (var button in new[] { TextTab, ImageTab, SourceTab })
+            {
+                bool selected = (string)button.Tag == tab;
+                button.SetResourceReference(ForegroundProperty, selected ? "Teal" : "Muted");
+                if (selected) button.SetResourceReference(BorderBrushProperty, "Teal");
+                else button.ClearValue(BorderBrushProperty);
+            }
+            TextPane.Visibility = ShowIf(tab == "Text");
+            EvidencePane.Visibility = ShowIf(tab == "Images");
+            SourcePane.Visibility = ShowIf(tab == "Sources");
         }
 
         void LoadEquation(string key)
@@ -307,8 +341,10 @@ namespace AIStudyAssistant
             Pictures.ItemsSource = null;
             Thumbnails.Children.Clear();
             Overlay.Children.Clear();
+            if (section == "Chat") section = "Library";
             Reader.Visibility = Visibility.Collapsed;
-            Shell.Visibility = Visibility.Visible;
+            ArrangeWorkspace();
+            UpdateHeader();
         }
     }
 }
