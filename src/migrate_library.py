@@ -16,7 +16,7 @@ from helpers.config import Settings
 from models.db_schemes import Asset, DataChunk, Project
 from services.DesktopLibrary import original_path, own_library, read_manifest, replace_pages
 from services.document_processing.PDFImages import PDFImageStore, image_directory
-from services.document_processing.ProjectIndex import embed_chunk
+from services.document_processing.ProjectIndex import embed_chunk, embedding_metadata
 from stores.llm.LLMProviderFactory import LLMProviderFactory
 from stores.vectordb.Provider.QdrantDBProvider import QdrantDB
 
@@ -114,7 +114,7 @@ def rebuild_vectors(settings, target, connection):
         with Session(connection) as session:
             for chunk in session.scalars(select(DataChunk).order_by(DataChunk.chunk_project_id)):
                 collection = f"collection_{chunk.chunk_project_id}"
-                store.create_collection(collection, client.embedding_size)
+                store.create_collection(collection, client.embedding_size, metadata=embedding_metadata(settings))
                 if not store.insert_one(collection, chunk.chunk_text, embed_chunk(client, chunk.chunk_text),
                                         chunk.chunk_metadata, str(chunk.chunk_uuid)):
                     raise RuntimeError("Vector rebuild failed")

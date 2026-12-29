@@ -2,6 +2,8 @@ from ..LLMInterface import LLMInterface
 from ..LLMEnums import OpenAIEnums
 from openai import OpenAI
 import logging
+import math
+from fastapi import HTTPException
 
 class OpenAIProvider(LLMInterface):
 
@@ -66,7 +68,6 @@ class OpenAIProvider(LLMInterface):
                 temperature = temperature
             )
         except Exception as error:
-            from fastapi import HTTPException
             messages = {401: "Invalid API key. Check Settings.", 403: "Access denied for this model.",
                         402: "Insufficient provider credits.", 429: "Rate limit reached. Try again later.",
                         400: "Check the model ID and request settings.", 404: "Model unavailable.",
@@ -92,16 +93,29 @@ class OpenAIProvider(LLMInterface):
             self.logger.error("Embedding model for OpenAI was not set")
             return None
         
-        response = self.client.embeddings.create(
-            model = self.embedding_model_id,
-            input = text,
-        )
-
-        if not response or not response.data or len(response.data) == 0 or not response.data[0].embedding:
-            self.logger.error("Error while embedding text with OpenAI")
-            return None
-
-        return response.data[0].embedding
+        options = {}
+        if self.base_url == "https://openrouter.ai/api/v1":
+            options["encoding_format"] = "float"
+            if self.embedding_model_id.startswith("perplexity/"):
+                options["extra_body"] = {"input_type": document_type}
+        try:
+            response = self.client.embeddings.create(
+                model=self.embedding_model_id, input=text, **options,
+            )
+            vector = response.data[0].embedding
+            if not vector or not all(math.isfinite(value) for value in vector):
+                raise ValueError()
+        except Exception as error:
+            messages = {401: "Invalid API key.", 403: "Embedding access denied.",
+                        402: "Insufficient credits.", 429: "Embedding rate limit reached.",
+                        400: "Check the embedding model and input.", 404: "Embedding model unavailable.",
+                        503: "Embedding model temporarily unavailable."}
+            status = getattr(error, "status_code", None)
+            detail = messages.get(status, "Embedding connection failed." if not status else "Embedding failed.")
+            raise HTTPException(502, detail) from None
+        if len(vector) != self.embedding_size:
+            raise HTTPException(502, "Embedding size mismatch. Check the model dimensions in Settings.")
+        return vector
 
     def construct_prompt(self, prompt: str, role: str):
         return {

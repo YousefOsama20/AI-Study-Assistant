@@ -4,6 +4,7 @@ import asyncio
 from pathlib import PureWindowsPath
 
 from sqlalchemy import select
+from fastapi import HTTPException
 
 from models.ChunkModel import ChunkModel
 from models.db_schemes import Asset, DataChunk
@@ -18,6 +19,11 @@ def embed_chunk(client, text):
     return vector
 
 
+def embedding_metadata(settings):
+    return {"embedding_provider": settings.EMBEDDING_BACKEND,
+            "embedding_model": settings.EMBEDDING_MODEL_ID}
+
+
 class ProjectIndex:
     def __init__(self, app):
         self.app = app
@@ -26,6 +32,26 @@ class ProjectIndex:
         # The main index lock can also span slow provider calls.
         self.publication = asyncio.Lock()
         self.clean = set()
+
+    def requires_rebuild(self, project_id):
+        client = self.app.embedding_client
+        store = self.app.vectordb_client
+        name = f"collection_{project_id}"
+        if client is None or not store.is_collection_exists(name):
+            return False
+        config = store.get_collection_info(name).config
+        if config.params.vectors.size != client.embedding_size:
+            return True
+        expected = embedding_metadata(self.app.settings)
+        metadata = config.metadata or {}
+        if "embedding_provider" not in metadata:
+            # Older collections lack model information. Require explicit migration to OpenRouter.
+            return expected["embedding_provider"] == "OPENROUTER"
+        return any(metadata.get(key) != value for key, value in expected.items())
+
+    def check_model(self, project_id):
+        if self.requires_rebuild(project_id):
+            raise HTTPException(409, "Embedding model changed. Rebuild the project index before using AI.")
 
     async def reconcile(self, project_id):
         """Recover after a crash between the Qdrant write and the SQL commit."""
@@ -85,12 +111,18 @@ class ProjectIndex:
     def write(self, project_id, chunks, vectors, reset=False):
         collection = f"collection_{project_id}"
         store = self.app.vectordb_client
-        store.create_collection(collection, self.app.embedding_client.embedding_size, do_reset=reset)
+        if not reset:
+            self.check_model(project_id)
+        store.create_collection(collection, self.app.embedding_client.embedding_size, do_reset=reset,
+                                metadata=embedding_metadata(self.app.settings))
         if not store.insert_many(
             collection, texts=[chunk.chunk_text for chunk in chunks], vectors=vectors,
             metadata=[chunk.chunk_metadata for chunk in chunks],
             record_ids=[str(chunk.chunk_uuid) for chunk in chunks],
         ):
+            if reset:
+                # A partial rebuild must never be served as a completed collection.
+                store.delete_collection(collection)
             raise RuntimeError("Vector write failed")
 
     async def mark_rebuilt(self, project_id, records):

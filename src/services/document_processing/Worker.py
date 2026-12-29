@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from pathlib import Path
+from fastapi import HTTPException
 
 from controllers.ProcessController import ProcessController
 from services.ocr.OCRService import OCRUnavailable
@@ -79,12 +80,17 @@ class ImportWorker:
                 client = self.app.embedding_client
                 if client is None:
                     job.error = "embedding_provider_missing"
+                elif self.app.index.requires_rebuild(asset.asset_project_id):
+                    job.error = "embedding_model_changed"
                 else:
                     for record in records:
                         if self.stopping:
                             raise JobInterrupted()
                         try:
                             vector = await asyncio.to_thread(embed_chunk, client, record.chunk_text)
+                        except HTTPException as error:
+                            job.error = error.detail
+                            break
                         except Exception as error:
                             logger.warning("Embedding failed (%s)", type(error).__name__)
                             job.error = "embedding_failed"

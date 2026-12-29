@@ -220,3 +220,34 @@ def test_router_generation(offline, monkeypatch):
         with pytest.raises(HTTPException) as caught:
             provider.generate_text("Question")
         assert label in caught.value.detail and "fake-secret" not in caught.value.detail
+
+
+def test_router_embeddings(offline, monkeypatch):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from stores.llm.LLMProviderFactory import LLMProviderFactory
+    settings = get_settings()
+    settings.OPENROUTER_API_KEY = "fake-secret"
+    provider = LLMProviderFactory(settings).create("OPENROUTER")
+    provider.set_embedding_model("openai/text-embedding-3-small", 2)
+
+    def respond(**body):
+        assert body["model"] == "openai/text-embedding-3-small"
+        assert body["encoding_format"] == "float"
+        return SimpleNamespace(data=[SimpleNamespace(embedding=[0.25, 0.75])])
+
+    monkeypatch.setattr(provider.client.embeddings, "create", respond)
+    assert provider.embed_text("test", "query") == [0.25, 0.75]
+    provider.set_embedding_model("openai/text-embedding-3-small", 3)
+    with pytest.raises(HTTPException, match="size mismatch"):
+        provider.embed_text("test", "document")
+
+    def fail(**body):
+        error = RuntimeError("fake-secret")
+        error.status_code = 429
+        raise error
+
+    monkeypatch.setattr(provider.client.embeddings, "create", fail)
+    with pytest.raises(HTTPException, match="rate limit") as caught:
+        provider.embed_text("test", "query")
+    assert "fake-secret" not in caught.value.detail

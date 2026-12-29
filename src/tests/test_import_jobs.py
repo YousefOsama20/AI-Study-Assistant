@@ -352,3 +352,36 @@ def test_migrate_postgres_with_images_and_vectors(library, tmp_path, monkeypatch
         assert len(results) == 2 and results[0]["asset_id"] == job["asset_id"]
         image = client.get(f"{DATA}/images/51/{job['file_id']}/{hit['image_ids'][0]}")
         assert image.content.startswith(b"\x89PNG")
+
+
+def test_embedding_model_change_requires_rebuild(library, monkeypatch):
+    with library_client() as client:
+        job = upload(client, make_pdf(["FIRST"]))
+        wait_for(client, job)
+        assert search(client, "FIRST")["title"] == "notes.pdf"
+    monkeypatch.setenv("EMBEDDING_BACKEND", "OPENROUTER")
+    monkeypatch.setenv("EMBEDDING_MODEL_ID", "openai/text-embedding-3-small")
+    with library_client() as client:
+        path = "/api/v1/projects/51/documents"
+        assert client.get(path).json()["requires_rebuild"]
+        assert client.post(f"{INDEX}/search/51", json={"text": "FIRST"}).status_code == 409
+        assert client.post(f"{INDEX}/push/51", json={}).status_code == 409
+        other = upload(client, make_pdf(["SECOND"]), "other.pdf")
+        wait_for(client, other, "awaiting_index")
+        client.post(f"{INDEX}/push/51", json={"do_reset": 1}).raise_for_status()
+        assert not client.get(path).json()["requires_rebuild"]
+        assert search(client, "SECOND")["title"] == "other.pdf"
+    with library_client() as client:
+        assert search(client, "FIRST")["title"] == "notes.pdf"
+        monkeypatch.setattr(app.settings, "EMBEDDING_MODEL_ID", "other/model")
+        assert client.post(f"{INDEX}/answer/51", json={"text": "FIRST"}).status_code == 409
+
+
+def test_openrouter_requires_explicit_rebuild_for_legacy_index(library, monkeypatch):
+    with library_client() as client:
+        store = app.vectordb_client
+        store.create_collection("collection_51", app.embedding_client.embedding_size)
+        assert not app.index.requires_rebuild(51)
+        monkeypatch.setattr(app.settings, "EMBEDDING_BACKEND", "OPENROUTER")
+        assert app.index.requires_rebuild(51)
+        assert client.post(f"{INDEX}/search/51", json={"text": "FIRST"}).status_code == 409

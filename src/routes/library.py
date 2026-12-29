@@ -99,7 +99,7 @@ async def documents(request: Request, project_id: int):
                 "processed": bool(config.get("image_manifest")),
                 "indexed": config.get("indexed"),
             })
-        return {"documents": items}
+        return {"documents": items, "requires_rebuild": request.app.index.requires_rebuild(project_id)}
 
 
 @router.get("/{project_id}/documents/{asset_id}/original")

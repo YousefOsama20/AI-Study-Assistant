@@ -35,6 +35,8 @@ async def index_project(request: Request, project_id: int, push_request: PushReq
     model = await ChunkModel.create_instance(app.db_client)
     index = app.index
     async with index.lock:
+        if not push_request.do_reset:
+            index.check_model(project_id)
         records = []
         page = 1
         while True:
@@ -52,6 +54,8 @@ async def index_project(request: Request, project_id: int, push_request: PushReq
             await index.reconcile(project_id)
             if app.settings.desktop and records:
                 await index.mark_rebuilt(project_id, records)
+        except HTTPException:
+            raise
         except Exception:
             logger.exception("Failed to index project %s", project_id)
             return JSONResponse(status_code=500, content={"signal": ResponseSignal.INSERT_INTO_VECTORDB_ERROR.value})
@@ -74,6 +78,7 @@ async def _retrieve(request, project_id, query):
         raise HTTPException(503, "Embedding provider is not configured")
     project, controller = await _context(request, project_id)
     async with request.app.index.lock:
+        request.app.index.check_model(project_id)
         await request.app.index.reconcile(project_id)
         results = await asyncio.to_thread(
             controller.search_vector_db_collection, project, query.text, query.limit,

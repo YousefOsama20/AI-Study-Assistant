@@ -47,7 +47,7 @@ class QdrantDB(VectorDBInterface):
         if self.is_collection_exists(collection_name=collection_name):
             return self.client.delete_collection(collection_name=collection_name)
 
-    def create_collection(self, collection_name: str, embedding_size: int, do_reset: bool=False):
+    def create_collection(self, collection_name: str, embedding_size: int, do_reset: bool=False, metadata=None):
 
         if do_reset:
             _ = self.delete_collection(collection_name=collection_name)
@@ -56,6 +56,7 @@ class QdrantDB(VectorDBInterface):
 
             _ = self.client.create_collection(
                 collection_name=collection_name,
+                metadata=metadata,
                 vectors_config=models.VectorParams(
                     size=embedding_size, 
                     distance=self.distance_method
