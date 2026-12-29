@@ -40,7 +40,9 @@ def fixture(directory, pages=2):
             page.insert_text((30, 60), "Solar energy", fontsize=24)
             banner = art.new_page(width=360, height=92)
             banner.insert_text((10, 54), "The solar lab is in room " + str(481 + i) + ".", fontsize=21)
-            png = banner.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes("png")
+            if pages == 2:
+                banner.insert_text((10, 81), "2x + 3 = 17", fontsize=20, color=(0.85, 0, 0))
+            png = banner.get_pixmap(matrix=pymupdf.Matrix(3, 3)).tobytes("png")
             page.insert_image((30, 120, 390, 212), stream=png)
         content = pdf.tobytes(deflate=True)
     (directory / "Physics notes.pdf").write_bytes(content)
@@ -142,8 +144,22 @@ def check_install(setup, temp):
     env = isolated_env(library)
     # NSIS /D= must be last, unquoted, and absolute even when it contains spaces.
     command = '"' + str(setup) + '" /S /D=' + str(target)
+    previous = os.environ.get("MIFTAH_UPGRADE_FIXTURE")
+    if previous:
+        legacy = Path(previous).resolve(strict=True)
+        subprocess.run(f'"{legacy}" /S /D={target}', env=env, check=True, timeout=300)
+        assert (app / "AIStudyAssistant.exe").is_file()
+        with backend(app, library) as api:
+            api("projects", {"name": "Legacy course"})
+        (library / "settings/ocr-language.txt").write_text("ar", encoding="utf-8")
     subprocess.run(command, env=env, check=True, timeout=300)
-    if not (app / "AIStudyAssistant.exe").is_file():
+    if previous:
+        with backend(app, library) as api:
+            assert api("projects")["projects"][0]["name"] == "Legacy course"
+            assert (library / "settings/ocr-language.txt").read_text() == "ar"
+        assert not (app / "AIStudyAssistant.exe").exists()
+        print("Legacy installer upgrade and existing library passed.", flush=True)
+    if not (app / "Miftah.exe").is_file():
         raise RuntimeError("Missing WPF application")
     pdf = fixture(temp / "long", 8)
     with backend(app, library) as api:
@@ -175,6 +191,6 @@ def check_install(setup, temp):
                 raise RuntimeError(f"Offline search failed for page {page}")
     # _?= asks NSIS to wait for uninstall completion rather than relaunching a copy.
     subprocess.run(f'"{target / "Uninstall.exe"}" /S _?={target}', env=env, check=True, timeout=100)
-    if (app / "AIStudyAssistant.exe").exists() or not (library / "library.sqlite3").exists():
+    if (app / "Miftah.exe").exists() or not (library / "library.sqlite3").exists():
         raise RuntimeError("Uninstall did not preserve the separate library")
     print("Per-user install, offline OCR, upgrade, restart, search and uninstall passed.", flush=True)

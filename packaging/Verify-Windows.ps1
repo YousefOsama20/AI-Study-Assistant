@@ -1,4 +1,4 @@
-# Run on a Windows test PC. Supply the folder containing AIStudyAssistant.exe.
+# Run on a Windows test PC. Supply the folder containing Miftah.exe.
 param([string]$AppFolder = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http

@@ -1,6 +1,6 @@
-AI Study Assistant 0.1.0  |  Windows x64 evaluation build
+Miftah 0.1.0  |  Windows x64 evaluation build
 
-Extract the complete portable ZIP into a writable folder. Run AIStudyAssistant.exe
+Extract the complete portable ZIP into a writable folder. Run Miftah.exe
 beside the backend folder. Setup installs the same application for the current
 Windows user. Windows 10 or 11 x64 with .NET Framework 4.8 or later is required.
 

@@ -2,7 +2,8 @@ from .BaseDataModel import BaseDataModel
 from .db_schemes import Project
 from .enums.DataBaseEnum import DataBaseEnum
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, text
+from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -31,6 +32,10 @@ class ProjectModel(BaseDataModel):
                 project = await session.get(Project, project_id)
                 if project is not None:
                     return project
+                if session.get_bind().dialect.name == "sqlite" and await session.scalar(
+                    text("SELECT 1 FROM retired_projects WHERE project_id=:id"), {"id": project_id}
+                ):
+                    raise HTTPException(404, "Project deleted")
                 insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
                 stmt = insert(Project).values(project_id=project_id).on_conflict_do_nothing(
                     index_elements=[Project.project_id]

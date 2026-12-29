@@ -7,7 +7,7 @@
     <TargetFrameworkRootPath Condition="Exists('..\.packages\net48\build\.NETFramework\v4.8\RedistList\FrameworkList.xml')">$(MSBuildProjectDirectory)\..\.packages\net48\build\</TargetFrameworkRootPath>
     <OutputType>WinExe</OutputType>
     <RootNamespace>AIStudyAssistant</RootNamespace>
-    <AssemblyName>AIStudyAssistant</AssemblyName>
+    <AssemblyName>Miftah</AssemblyName>
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <CodePage>65001</CodePage>
     <Optimize Condition="'$(Configuration)'=='Release'">true</Optimize>

@@ -10,6 +10,7 @@ namespace AIStudyAssistant
 {
     public sealed class StudyApi
     {
+        public bool CleanupPending { get; private set; }
         private readonly HttpClient http;
         public StudyApi(HttpClient client) { http = client; }
 
@@ -43,6 +44,7 @@ namespace AIStudyAssistant
                         new StringContent(json.Serialize(data), Encoding.UTF8, "application/json");
                 using (var response = await http.SendAsync(request).ConfigureAwait(false))
                 {
+                    if (method == "DELETE") CleanupPending = (int)response.StatusCode == 202;
                     string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
                     {
@@ -97,6 +99,7 @@ namespace AIStudyAssistant
         public double width, height, source_width, source_height;
         public int rotation, page_number;
         public bool needs_ocr_review;
+        public System.Collections.Generic.Dictionary<string,string> corrections;
         public Picture[] images;
         public OcrWord[] ocr_blocks;
         public TextBlockData[] text_blocks;

@@ -212,7 +212,7 @@ namespace AIStudyAssistant
             bool library = section == "Library";
             AddProject.Visibility = ShowIf(library && Model.Documents.Count == 0);
             Import.Visibility = ShowIf(library && Model.Documents.Count > 0);
-            Rename.Visibility = ShowIf(library && Model.Selected != null);
+            RemoveProject.Visibility = Rename.Visibility = ShowIf(library && Model.Selected != null);
             TitleText.Text = library ? Model.Heading : section == "Chat" ? "AI chat" : section;
             Eyebrow.Text = section == "Settings" || Model.Selected == null ? "WORKSPACE" :
                 library ? "PROJECT LIBRARY" : Model.Heading;
@@ -228,7 +228,7 @@ namespace AIStudyAssistant
             }
             section = page;
             foreach (var nav in new[] { LibraryNav, SearchNav, ChatNav, SettingsNav })
-                nav.Background = (string)nav.Tag == page ? (Brush)FindResource("Teal") : Brushes.Transparent;
+                nav.Background = (string)nav.Tag == page ? (Brush)FindResource("Selected") : Brushes.Transparent;
             LibraryPanel.Visibility = ShowIf(page == "Library");
             SearchPanel.Visibility = ShowIf(page == "Search");
             ChatPanel.Visibility = ShowIf(page == "Chat");
@@ -236,6 +236,25 @@ namespace AIStudyAssistant
             UpdateHeader();
             if (page == "Search") Query.Focus();
             if (page == "Chat") { UpdateChat(); Question.Focus(); }
+        }
+
+        TaskCompletionSource<bool> decision;
+
+        Task<bool> ShowMessage(string title, string message, string action)
+        {
+            decision = new TaskCompletionSource<bool>();
+            DialogTitle.Text = title;
+            DialogMessage.Text = message;
+            DialogMessage.Visibility = Visibility.Visible;
+            ProjectName.Visibility = Visibility.Collapsed;
+            CancelDialog.Visibility = ShowIf(action != "Close");
+            Confirm.Content = action;
+            Confirm.IsDefault = false;
+            Shade.Visibility = Visibility.Visible;
+            Shell.IsEnabled = false;
+            if (CancelDialog.IsVisible) CancelDialog.Focus();
+            else Confirm.Focus();
+            return decision.Task;
         }
 
         void ProjectDialog(bool rename)
@@ -256,6 +275,12 @@ namespace AIStudyAssistant
         {
             Shade.Visibility = Visibility.Collapsed;
             Shell.IsEnabled = true;
+            ProjectName.Visibility = CancelDialog.Visibility = Visibility.Visible;
+            DialogMessage.Visibility = Visibility.Collapsed;
+            Confirm.IsDefault = true;
+            var pending = decision;
+            decision = null;
+            if (pending != null) pending.TrySetResult(sender == Confirm);
         }
 
         internal async Task SetName(string name, bool rename)
@@ -267,6 +292,7 @@ namespace AIStudyAssistant
 
         async void SaveProject(object sender, RoutedEventArgs e)
         {
+            if (decision != null) { DismissDialog(sender, e); return; }
             if (String.IsNullOrWhiteSpace(ProjectName.Text)) { ProjectName.Focus(); return; }
             Confirm.IsEnabled = false;
             try
@@ -336,7 +362,7 @@ namespace AIStudyAssistant
             int id = Id;
             if (item.Action == "Index" && !ready.embeddings)
             {
-                Notify("Add a Cohere key in Settings to index documents. Offline search is already available.");
+                Notify("Configure embeddings in Settings to index documents. Offline search is already available.");
                 return;
             }
             if (item.Active || item.Action == "Retry" || item.Action == "Index")
@@ -348,19 +374,55 @@ namespace AIStudyAssistant
 
         async void DeleteDocument(object sender, RoutedEventArgs e)
         {
-            var item = (DocumentItem)((Button)sender).DataContext;
-            if (MessageBox.Show(this, "Delete " + item.title + " and its extracted files from this project?",
-                "Delete document", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            var item = (DocumentItem)((FrameworkElement)sender).DataContext;
+            await ConfirmRemoval(Id, item, "the imported copy of " + item.title + " and its OCR, corrections and search data");
+        }
+
+        async void DeleteProject(object sender, RoutedEventArgs e)
+        {
+            var project = ((FrameworkElement)sender).DataContext as ProjectItem ?? Model.Selected;
+            if (project == null) return;
+            await ConfirmRemoval(project.project_id, null, project.name + " (" + project.Count +
+                " files) including all imported copies, extracted images, OCR, corrections and indexes");
+        }
+
+        async Task ConfirmRemoval(int project, DocumentItem item, string description)
+        {
+            if (uploading) { Notify("Wait for upload to finish."); return; }
+            string action = item == null ? "Delete project" : "Delete file";
+            if (!await ShowMessage(action, "Delete " + description + "? Original source files are kept.", action)) return;
             await Guard(async () => {
-                await Api.Send<object>("DELETE", DocPath(item), null);
-                ResetSearch();
-                Model.Messages.Clear();
-                await RefreshDocuments();
+                string path = "projects/" + project;
+                if (item != null) path += "/documents/" + item.asset_id;
+                await Api.Send<object>("DELETE", path, null);
+                if (project == Id)
+                {
+                    revision++;
+                    ResetSearch();
+                    Model.Messages.Clear();
+                    if (Reader.IsVisible) CloseReader(null, null);
+                }
+                await LoadProjects(Id);
+                if (Api.CleanupPending) Notify("Removed. Close open files and use Settings > Retry cleanup.");
             });
+        }
+
+        async void RetryCleanup(object sender, RoutedEventArgs e)
+        {
+            await Guard(async () => {
+                await Api.Post<object>("projects/cleanup/retry");
+                Notify("Cleanup complete.");
+            });
+        }
+
+        async void About(object sender, RoutedEventArgs e)
+        {
+            await ShowMessage("About Miftah", "Miftah 0.1.0\nLocal study library with English and Arabic OCR", "Close");
         }
 
         void LoadSettings()
         {
+            LoadPreferences();
             Both.IsChecked = ready.language == "en+ar";
             Arabic.IsChecked = ready.language == "ar";
             English.IsChecked = ready.language == "en";
@@ -382,6 +444,7 @@ namespace AIStudyAssistant
                 return;
             }
             await Guard(async () => {
+                SaveProviders();
                 BackendClient.Language = Arabic.IsChecked == true ? "ar" : English.IsChecked == true ? "en" : "en+ar";
                 if (ClearEmbed.IsChecked == true || EmbedKey.Password.Length > 0)
                     BackendClient.SaveKey("COHERE_API_KEY", ClearEmbed.IsChecked == true ? "" : EmbedKey.Password);

@@ -14,7 +14,7 @@ SRC_ROOT = Path(__file__).resolve().parents[1]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=SRC_ROOT / ".env", extra="ignore")
 
-    APP_NAME: str = "AI Study Assistant"
+    APP_NAME: str = "Miftah"
     APP_VERSION: str = "0.1"
     AISTUDY_PROFILE: Literal["postgres", "desktop"] = "postgres"
     AISTUDY_DATA_DIR: str | None = None
@@ -30,6 +30,7 @@ class Settings(BaseSettings):
 
     GENERATION_BACKEND: str = "OPENAI"
     EMBEDDING_BACKEND: str = "COHERE"
+    OPENROUTER_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
     OPENAI_API_URL: str | None = None
     COHERE_API_KEY: str | None = None

@@ -6,8 +6,8 @@ Windows 10 or 11 x64 with .NET Framework 4.8 or later is the target. These are u
 
 | File | How to use it |
 | --- | --- |
-| `AIStudyAssistant-Portable.zip` | Extract the entire ZIP. Run `AIStudyAssistant.exe` beside the `backend` folder. |
-| `AIStudyAssistant-Setup.exe` | Install for the current Windows account and open AI Study Assistant from Start. Close the app before upgrading. |
+| `Miftah-Portable.zip` | Extract the entire ZIP. Run `Miftah.exe` beside the `backend` folder. |
+| `Miftah-Setup.exe` | Install for the current Windows account and open Miftah from Start. Close the app before upgrading. |
 | `SHA256SUMS.txt` | Compare the two file hashes with `Get-FileHash -Algorithm SHA256` after copying. |
 
 The default installation goes into `%LOCALAPPDATA%\Programs\AIStudyAssistant\app`. Both versions use `%LOCALAPPDATA%\AIStudyAssistant` for the library, OCR results, settings and logs. Uninstall through Windows Settings to remove the installed program and keep the library. Only one copy can open the same library at once. API keys protected by Windows must be set up again under a different account.
@@ -29,14 +29,14 @@ The build runs Python and WPF tests, freezes the backend with PyInstaller, inclu
 
 ## Local test results
 
-On Windows 10 Home x64 build 19045, `.\build.ps1 -PostgresTests` passed all 28 backend tests and the WPF integration tests. Both generated files matched `SHA256SUMS.txt`.
+The Miftah test run passed 31 Python tests with PostgreSQL enabled, plus the WPF integration suite. It exercised a synthetic PDF with the red equation `2x + 3 = 17`. The reader returned `2x+3=17`.
 
 | Package | Verified locally |
 | --- | --- |
 | Extracted ZIP | WPF imported a mixed PDF, highlighted image OCR, displayed right-to-left text and opened a cited source. The AI test used a local simulated provider. |
 | Installer | A silent install to a temporary path with Arabic characters and spaces ran without provider keys. After an interrupted import and reinstall of the same build, all eight pages finished. Search found native text on page 1 and OCR text on pages 2 and 8. Uninstall preserved the SQLite library. |
 
-The temporary installation skipped the default Start menu and Settings registration. Those checks, an upgrade from an earlier version and testing on a separate PC remain open.
+Temporary installs skip the default Start menu and Settings registration. To include a legacy upgrade in the release test, set `MIFTAH_UPGRADE_FIXTURE` to the full path of the earlier installer. The test installs both releases into one temporary directory and verifies the project and OCR preference after upgrade.
 
 ## Verify a clean machine
 

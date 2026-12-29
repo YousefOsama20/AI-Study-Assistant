@@ -39,7 +39,7 @@ class OpenAIProvider(LLMInterface):
     def process_text(self, text: str):
         return text[:self.default_input_max_characters].strip()
 
-    def generate_text(self, prompt: str, chat_history: list=[], max_output_tokens: int=None,
+    def generate_text(self, prompt: str, chat_history: list=None, max_output_tokens: int=None,
                             temperature: float = None):
         
         if not self.client:
@@ -53,16 +53,27 @@ class OpenAIProvider(LLMInterface):
         max_output_tokens = max_output_tokens if max_output_tokens else self.default_generation_max_output_tokens
         temperature = temperature if temperature else self.default_generation_temperature
 
+        chat_history = list(chat_history or [])
         chat_history.append(
             self.construct_prompt(prompt=prompt, role=OpenAIEnums.USER.value)
         )
 
-        response = self.client.chat.completions.create(
-            model = self.generation_model_id,
-            messages = chat_history,
-            max_tokens = max_output_tokens,
-            temperature = temperature
-        )
+        try:
+            response = self.client.chat.completions.create(
+                model = self.generation_model_id,
+                messages = chat_history,
+                max_tokens = max_output_tokens,
+                temperature = temperature
+            )
+        except Exception as error:
+            from fastapi import HTTPException
+            messages = {401: "Invalid API key. Check Settings.", 403: "Access denied for this model.",
+                        402: "Insufficient provider credits.", 429: "Rate limit reached. Try again later.",
+                        400: "Check the model ID and request settings.", 404: "Model unavailable.",
+                        503: "Model temporarily unavailable."}
+            status = getattr(error, "status_code", None)
+            detail = messages.get(status, "Provider request failed." if status else "Network failure. Check your connection.")
+            raise HTTPException(502, detail) from None
 
         if not response or not response.choices or len(response.choices) == 0 or not response.choices[0].message:
             self.logger.error("Error while generating text with OpenAI")

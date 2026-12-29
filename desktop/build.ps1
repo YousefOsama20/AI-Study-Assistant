@@ -21,5 +21,5 @@ if ($Test -or $Run) {
         & "$PSScriptRoot\tests\bin\Release\AIStudyAssistant.Tests.exe"
         if ($LASTEXITCODE) { throw 'Desktop tests failed.' }
     }
-    if ($Run) { & "$PSScriptRoot\App\bin\Release\AIStudyAssistant.exe" }
+    if ($Run) { & "$PSScriptRoot\App\bin\Release\Miftah.exe" }
 }

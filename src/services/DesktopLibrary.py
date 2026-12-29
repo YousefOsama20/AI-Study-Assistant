@@ -77,10 +77,16 @@ def replace_pages(connection, asset_id, pages):
     connection.execute(text("DELETE FROM pages WHERE asset_id=:asset"), params)
     connection.execute(text("DELETE FROM images WHERE asset_id=:asset"), params)
     page_rows, images, placements = [], {}, []
+    corrections = {(r.page_number, r.placement_id): r.corrected for r in connection.execute(
+        text("SELECT * FROM equation_corrections WHERE asset_id=:asset"), params)}
     for page in pages:
         number = page["page_number"]
         metadata = {k: v for k, v in page.items() if k not in {"text", "images"}}
-        page_rows.append(dict(asset=asset_id, number=number, body=page["text"],
+        metadata["raw_page_text"] = page["text"]
+        identifiers = [""] + [item["placement_id"] for item in page.get("images", [])]
+        edits = [corrections[number, key] for key in identifiers if (number, key) in corrections]
+        body = "\n".join([page["text"], *edits])
+        page_rows.append(dict(asset=asset_id, number=number, body=body,
                               metadata=json.dumps(metadata, ensure_ascii=False)))
         for item in page.get("images", []):
             key = item["image_id"]
@@ -121,12 +127,30 @@ async def finish_deletions(app):
     """Retry deferred Windows file cleanup after a viewer releases its file handle."""
     async with app.db_client() as session:
         pending = (await session.execute(text("SELECT project_id, file_id FROM pending_deletions"))).all()
+    complete = True
     for project_id, file_id in pending:
         try:
-            await asyncio.to_thread(_remove_files, app.settings, project_id, file_id)
+            if file_id:
+                await app.index.reconcile(project_id)
+            else:
+                collection = f"collection_{project_id}"
+                store = app.vectordb_client
+                if store.is_collection_exists(collection):
+                    await asyncio.to_thread(store.delete_collection, collection)
+                if store.is_collection_exists(collection):
+                    raise RuntimeError("Collection still present")
+        except Exception:
+            complete = False
+            logging.getLogger("uvicorn.error").warning("Index cleanup pending for project %s", project_id)
+            continue
+        try:
+            if file_id:
+                await asyncio.to_thread(_remove_files, app.settings, project_id, file_id)
         except (OSError, ValueError, sqlite3.Error):
+            complete = False
             logging.getLogger("uvicorn.error").warning("Document cleanup deferred for project %s", project_id)
             continue
         async with app.db_client.begin() as session:
             await session.execute(text("DELETE FROM pending_deletions WHERE project_id=:project AND file_id=:file"),
                                   {"project": project_id, "file": file_id})
+    return complete

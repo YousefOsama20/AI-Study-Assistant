@@ -1,12 +1,20 @@
-# AI Study Assistant
+# Miftah
 
-AI Study Assistant is a Windows desktop app for studying PDFs and UTF-8 text files. Drop documents into a project, search their text offline and follow results to highlighted words inside images. The C# WPF interface launches a local Python backend with SQLite, Tesseract and Qdrant. AI answers are optional.
+Miftah is a Windows desktop app for studying PDFs and UTF-8 text files. Drop documents into a project, search their text offline and follow results to highlighted words inside images. The C# WPF interface launches a local Python backend with SQLite, Tesseract and Qdrant. AI answers are optional.
 
 ![PDF reader showing recognized words and the original image](docs/screenshots/pdf-reader.png)
 
+The [UI/UX and API guide](docs/UI-UX-Guide.md) maps the study workflow, screen states and source navigation to the application endpoints.
+
+## Study tools
+
+Choose Light, Dark or System in Settings. [Dark reader](docs/screenshots/pdf-reader-dark.png) and [light reader](docs/screenshots/pdf-reader.png) show the same PDF with its original colors. The reader retries compact red equations with a single-line OCR pass. Use **Equation correction** to add a searchable transcription for the current image or page. Clear and save to remove it. Corrections supplement local keyword search. AI retrieval uses the indexed document text.
+
+Use **Delete file** or **Delete project** on the library screen or in the context menu. Confirm the selection or cancel. Stop active imports before deletion. Miftah removes library copies and associated study data. If cleanup is pending, close the affected files and select **Settings > Retry cleanup**. The next launch also retries pending cleanup.
+
 ## Windows packages
 
-The release build creates `dist\AIStudyAssistant-Portable.zip`, `dist\AIStudyAssistant-Setup.exe` and SHA-256 checksums. Extract the complete ZIP or run the per-user installer. Both include the Python backend, Tesseract and English and Arabic language data. Windows x64 with .NET Framework 4.8 or later is required.
+The release build creates `dist\Miftah-Portable.zip`, `dist\Miftah-Setup.exe` and SHA-256 checksums. Extract the complete ZIP or run the per-user installer. Both include the Python backend, Tesseract and English and Arabic language data. Windows x64 with .NET Framework 4.8 or later is required.
 
 To build and test both packages, activate the Agent environment and run `.\build.ps1` from the repository root. See the [Windows release guide](docs/Windows-release.md) for runtime prerequisites, the second-PC check and the remaining public distribution review.
 
@@ -29,9 +37,9 @@ From the repository root in the Agent environment, build and launch the WPF appl
 .\desktop\build.ps1 -Run
 ```
 
-The x64 development executable is `desktop\App\bin\Release\AIStudyAssistant.exe`. Keep it in the checkout with the Python backend. The build uses Windows MSBuild and restores Microsoft's pinned .NET Framework 4.8 reference assemblies from NuGet if the targeting pack is missing. The [desktop guide](desktop/README.md) covers shortcuts, settings and migration.
+The x64 development executable is `desktop\App\bin\Release\Miftah.exe`. Keep it in the checkout with the Python backend. The build uses Windows MSBuild and restores Microsoft's pinned .NET Framework 4.8 reference assemblies from NuGet if the targeting pack is missing. The [desktop guide](desktop/README.md) covers shortcuts, settings and migration.
 
-Create a project or drop files directly into the [library](docs/screenshots/library.png). The first drop into an empty library creates **My studies**. Import, reading and keyword search work without Docker, PostgreSQL or API keys. AI chat uses Cohere for embeddings and OpenAI for answers. After adding keys in Settings, select **Index** on previously imported local documents.
+Create a project or drop files directly into the [library](docs/screenshots/library.png). The first drop into an empty library creates **My studies**. Import, reading and keyword search work without Docker, PostgreSQL or API keys. The defaults are Cohere for embeddings and OpenAI for answers. In **Settings**, choose OpenRouter as the chat provider, enter a model ID and key, select **Test connection**, then **Save and restart backend**. Switching chat models keeps existing embeddings. After adding keys in Settings, select **Index** on previously imported local documents.
 
 Run the desktop integration tests from the repository root.
 

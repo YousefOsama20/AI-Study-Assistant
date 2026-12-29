@@ -3,6 +3,7 @@ from enum import Enum
 class LLMEnums(Enum):
 
     OPENAI = "OPENAI"
+    OPENROUTER = "OPENROUTER"
     COHERE = "COHERE"
     GEMINI = "GEMINI"
  

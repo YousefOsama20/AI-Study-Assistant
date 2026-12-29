@@ -58,7 +58,7 @@ namespace AIStudyAssistant
             bool configured = ready.embeddings && ready.generation;
             ChatSetup.Visibility = ShowIf(!configured);
             Send.IsEnabled = configured && !asking;
-            ChatNote.Text = !configured ? "Add your Cohere and OpenAI keys in Settings to ask questions. Keyword search works offline."
+            ChatNote.Text = !configured ? "Configure chat and embedding providers in Settings to ask questions. Keyword search works offline."
                 : asking ? "Looking for an answer in your indexed documents…"
                 : "Ask about this project's indexed documents. Questions and retrieved passages go to your AI providers.";
         }

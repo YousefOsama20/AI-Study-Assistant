@@ -54,6 +54,9 @@ async def create_project(request: Request, body: ProjectName):
         if not request.app.settings.desktop:
             await session.execute(text("LOCK TABLE projects IN SHARE ROW EXCLUSIVE MODE"))
         last_id = await session.scalar(select(func.max(Project.project_id)))
+        if request.app.settings.desktop:
+            retired = await session.scalar(text("SELECT max(project_id) FROM retired_projects"))
+            last_id = max(last_id or 0, retired or 0)
         project = Project(project_name=body.name, project_id=max(last_id or 0, 0) + 1)
         session.add(project)
         return project_info(project)
@@ -124,9 +127,45 @@ async def page(request: Request, project_id: int, asset_id: int, page_number: in
             SELECT p.evidence,i.file,i.preview FROM placements p JOIN images i USING(asset_id,image_id)
             WHERE p.asset_id=:asset AND p.page_number=:number ORDER BY p.rowid
         """), args)
-        return {**json.loads(row.metadata), "text": row.body, "images": [
+        edits = dict((await session.execute(text("""
+            SELECT placement_id, corrected FROM equation_corrections
+            WHERE asset_id=:asset AND page_number=:number
+        """), args)).all())
+        return {**json.loads(row.metadata), "corrections": edits, "text": row.body, "images": [
             dict(json.loads(item.evidence), file=item.file, preview=item.preview) for item in images
         ]}
+
+
+class EquationEdit(BaseModel):
+    placement_id: str = Field(default="", max_length=128)
+    corrected: str = Field(max_length=4096)
+
+
+@router.post("/{project_id}/documents/{asset_id}/pages/{page_number}/equation")
+async def edit_equation(request: Request, project_id: int, asset_id: int, page_number: int, body: EquationEdit):
+    desktop(request)
+    params = dict(asset=asset_id, number=page_number, key=body.placement_id, value=body.corrected.strip())
+    async with request.app.db_client.begin() as session:
+        await find_asset(session, project_id, asset_id)
+        row = (await session.execute(text("""
+            SELECT body, metadata FROM pages WHERE asset_id=:asset AND page_number=:number
+        """), params)).first()
+        if not row or (body.placement_id and not await session.scalar(text("""
+            SELECT 1 FROM placements WHERE asset_id=:asset AND page_number=:number AND placement_id=:key
+        """), params)):
+            raise HTTPException(404, "Source unavailable")
+        metadata = json.loads(row.metadata)
+        raw = metadata.setdefault("raw_page_text", row.body)
+        await session.execute(text("""DELETE FROM equation_corrections
+            WHERE asset_id=:asset AND page_number=:number AND placement_id=:key"""), params)
+        if params["value"]:
+            await session.execute(text("INSERT INTO equation_corrections VALUES (:asset,:number,:key,:value)"), params)
+        edits = await session.scalars(text("""SELECT corrected FROM equation_corrections
+            WHERE asset_id=:asset AND page_number=:number ORDER BY placement_id"""), params)
+        params.update(body="\n".join([raw, *edits]), metadata=json.dumps(metadata, ensure_ascii=False))
+        await session.execute(text("""UPDATE pages SET body=:body, metadata=:metadata
+            WHERE asset_id=:asset AND page_number=:number"""), params)
+        return {"text": params["body"]}
 
 
 def render_preview(path, number, thumbnail=False):
@@ -173,20 +212,49 @@ async def keyword_search(request: Request, project_id: int, body: KeywordQuery):
 
 
 @router.delete("/{project_id}/documents/{asset_id}", status_code=204)
-async def remove_document(request: Request, project_id: int, asset_id: int):
+async def remove_one(request: Request, project_id: int, asset_id: int):
+    return await remove_document(request, project_id, asset_id)
+
+
+@router.delete("/{project_id}", status_code=204)
+async def remove_project(request: Request, project_id: int):
+    return await remove_document(request, project_id)
+
+
+async def remove_document(request: Request, project_id: int, asset_id: int | None = None):
     desktop(request)
     app = request.app
     async with app.index.lock:
         async with app.db_client.begin() as session:
-            asset = await find_asset(session, project_id, asset_id)
-            job = load_job(asset)
-            if (job and job.active) or app.imports.running_asset == asset_id or asset_id in app.manual_imports:
-                raise HTTPException(409, "Cancel the active import and wait for processing to stop")
-            await session.execute(text("INSERT INTO pending_deletions VALUES (:project, :file)"),
-                                  {"project": project_id, "file": asset.asset_name})
-            await session.execute(delete(DataChunk).where(DataChunk.chunk_asset_id == asset_id))
-            await session.execute(delete(Asset).where(Asset.asset_id == asset_id))
+            if asset_id is None:
+                if not await session.get(Project, project_id):
+                    raise HTTPException(404, "Project not found")
+                assets = list(await session.scalars(select(Asset).where(Asset.asset_project_id == project_id)))
+            else:
+                assets = [await find_asset(session, project_id, asset_id)]
+            for asset in assets:
+                job = load_job(asset)
+                if (job and job.active) or app.imports.running_asset == asset.asset_id or asset.asset_id in app.manual_imports:
+                    raise HTTPException(409, "Cancel active imports and wait for processing to stop before deleting.")
+                await session.execute(text("INSERT INTO pending_deletions VALUES (:project, :file)"),
+                                      {"project": project_id, "file": asset.asset_name})
+                await session.execute(delete(DataChunk).where(DataChunk.chunk_asset_id == asset.asset_id))
+                await session.delete(asset)
+            if asset_id is None:
+                await session.flush()
+                await session.execute(text("INSERT INTO retired_projects VALUES (:id)"), {"id": project_id})
+                await session.execute(text("INSERT INTO pending_deletions VALUES (:id, '')"), {"id": project_id})
+                await session.execute(delete(Project).where(Project.project_id == project_id))
         app.index.clean.discard(project_id)
-        await app.index.reconcile(project_id)
-        await finish_deletions(app)
+        if not await finish_deletions(app):
+            return Response(status_code=202)
     return Response(status_code=204)
+
+
+@router.post("/cleanup/retry")
+async def retry_cleanup(request: Request):
+    desktop(request)
+    async with request.app.index.lock:
+        if not await finish_deletions(request.app):
+            raise HTTPException(409, "Cleanup pending. Close open files and retry.")
+    return {"complete": True}

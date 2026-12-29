@@ -101,7 +101,14 @@ class DesktopTests
             await Capture(w,"search");
             await w.Follow((Hit)w.Hits.Items[0]);
             Check(w.PageBox.Text == "2" && w.Overlay.Children.Count > 1 && w.Recognized.Text.Contains("482"), "source placement");
+            Console.WriteLine("Raw image OCR: " + w.Recognized.Text);
+            if (w.Recognized.Text.Contains("="))
+                Check(w.Recognized.Text.Replace(" ", "").Contains("2x+3=17"), "red equation");
+            w.ThemeChoice.SelectedItem = "Light";
             await Capture(w,"reader");
+            w.ThemeChoice.SelectedItem = "Dark";
+            await Capture(w,"dark-reader");
+            Check(BackendClient.Preference("Theme", "") == "Dark", "theme saved");
             w.NativeOnly.IsChecked = true;
             w.NativeOnly.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Check(w.PageText.Text.Contains("Solar energy") && !w.PageText.Text.Contains("482"), "native text only");
@@ -120,12 +127,16 @@ class DesktopTests
             w.CloseReader(null,null);
             w.SetSection("Settings");
             await Capture(w, "settings");
+            w.ChatProvider.SelectedItem = "OpenRouter";
+            w.ChatModel.Text = "openai/gpt-4o-mini";
             w.English.IsChecked = true;
             w.ClearGenerate.IsChecked = true;
             w.Launcher = StudyApi.Launch;
             w.SavePreferences.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             for (int i = 0; i < 950 && !w.Shell.IsEnabled && !w.RetryStart.IsVisible; i++) await Task.Delay(100);
             Check(w.Shell.IsEnabled, "offline restart " + w.Problem.Text);
+            Check(w.ChatProvider.Text == "OpenRouter" && w.ChatModel.Text == "openai/gpt-4o-mini", "provider restart");
+            Check(w.Model.Documents.Any(d => d.Pdf && d.indexed == true), "retained index");
             var state = await w.Api.Get<Ready>("ready");
             Check(state.ocr && state.language == "en" && !state.embeddings && !state.generation, "offline settings");
             w.SetSection("Search");
@@ -135,6 +146,17 @@ class DesktopTests
             await w.Follow((Hit)w.Hits.Items[0]);
             Check(w.PageText.FlowDirection == FlowDirection.RightToLeft, "RTL document");
             w.CloseReader(null,null);
+            w.SetSection("Library");
+            var click = System.Windows.Controls.Primitives.ButtonBase.ClickEvent;
+            w.RemoveProject.RaiseEvent(new RoutedEventArgs(click));
+            Check(w.DialogMessage.Text.Contains("Physics") && w.DialogMessage.Text.Contains("2 files"), "deletion details");
+            w.CancelDialog.RaiseEvent(new RoutedEventArgs(click));
+            Check(w.Model.Documents.Count == 2 && w.Shell.IsEnabled, "cancel deletion");
+            w.RemoveProject.RaiseEvent(new RoutedEventArgs(click));
+            w.Confirm.RaiseEvent(new RoutedEventArgs(click));
+            for (int i = 0; i < 100 && w.Model.Selected != null; ++i) await Task.Delay(100);
+            Check(w.Model.Selected == null && w.Model.Documents.Count == 0, "project deletion");
+            Check(File.Exists(Path.Combine(folder, "Physics notes.pdf")), "original PDF retained");
             Console.WriteLine("WPF integration passed: imports, OCR, RTL, search, page and image navigation, cited answer.");
             result = 0;
         }

@@ -14,7 +14,7 @@ namespace AIStudyAssistant
     // Owned by the WPF application for its lifetime. Requires .NET Framework 4.8.
     public sealed class BackendClient : IDisposable
     {
-        private static readonly string[] Keys = { "OPENAI_API_KEY", "COHERE_API_KEY", "GEMINI_API_KEY" };
+        private static readonly string[] Keys = { "OPENAI_API_KEY", "COHERE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY" };
         private readonly Process child;
         public HttpClient Http { get; private set; }
         public bool Exited { get { return child.HasExited; } }
@@ -38,7 +38,33 @@ namespace AIStudyAssistant
             return Path.Combine(LibraryPath, "settings", name + ".dpapi");
         }
 
+        internal static string ReadRouterKey()
+        {
+            var file = KeyFile("OPENROUTER_API_KEY");
+            if (!File.Exists(file)) return "";
+            byte[] bytes = ProtectedData.Unprotect(File.ReadAllBytes(file), null, DataProtectionScope.CurrentUser);
+            try { return Encoding.UTF8.GetString(bytes); }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
+        }
+
         public static bool HasKey(string name) { return File.Exists(KeyFile(name)); }
+
+        public static string Preference(string name, string fallback)
+        {
+            string file = Path.Combine(LibraryPath, "settings", name + ".txt");
+            return File.Exists(file) ? File.ReadAllText(file).Trim() :
+                Environment.GetEnvironmentVariable(name) ?? fallback;
+        }
+
+        public static void Remember(string name, string value)
+        {
+            string dir = Path.Combine(LibraryPath, "settings");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, name + ".txt");
+            File.WriteAllText(path + ".tmp", value.Trim());
+            if (File.Exists(path)) File.Replace(path + ".tmp", path, null);
+            else File.Move(path + ".tmp", path);
+        }
 
         public static string Language
         {
@@ -98,6 +124,11 @@ namespace AIStudyAssistant
             info.EnvironmentVariables["AISTUDY_DATA_DIR"] = LibraryPath;
             info.EnvironmentVariables["AISTUDY_PROFILE"] = "desktop";
             info.EnvironmentVariables["OCR_DEFAULT_LANGUAGE"] = Language;
+            foreach (string name in new[] { "GENERATION_BACKEND", "GENERATION_MODEL_ID", "EMBEDDING_BACKEND", "EMBEDDING_MODEL_ID", "EMBEDDING_MODEL_SIZE" })
+            {
+                string value = Preference(name, "");
+                if (value.Length > 0) info.EnvironmentVariables[name] = value;
+            }
             foreach (string key in Keys)
             {
                 info.EnvironmentVariables.Remove(key);

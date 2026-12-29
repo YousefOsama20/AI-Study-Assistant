@@ -216,6 +216,8 @@ class OCRService:
             for block in blocks:
                 if not use_original:
                     block.polygon = processed.mapper.to_original(block.polygon)
+                if isinstance(provider, TesseractProvider) and "eng" in provider.languages(language).split("+"):
+                    provider.retry_equation(image, block)
                 if map_point is not None:
                     block.polygon = [map_point(point) for point in block.polygon]
             text = reading_text(blocks)

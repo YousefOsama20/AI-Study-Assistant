@@ -108,6 +108,11 @@ def test_desktop_offline_library(offline):
         client.headers["Authorization"] = "Bearer " + app.state.launch_token
         found = client.post(project + "/search", json={"text": "Chapter مختبر"}).json()["results"]
         assert len(found) == 1 and found[0]["page_number"] == 2 and found[0]["title"] == "كتاب.pdf"
+        edit = doc + "/pages/2/equation"
+        assert client.post(edit, json={"placement_id": "p2-i1", "corrected": "2x + 3 = 17"}).is_success
+        hits = client.post(project + "/search", json={"text": "2x + 3 = 17"}).json()["results"]
+        assert [hit["page_number"] for hit in hits] == [2]
+        assert client.get(doc + "/pages/2").json()["corrections"]["p2-i1"] == "2x + 3 = 17"
         assert client.delete(doc).status_code == 204
         assert client.get(image).status_code == 404
         assert not original.exists() and not image_directory(original).exists()
@@ -116,7 +121,7 @@ def test_desktop_offline_library(offline):
         assert client.get(PROJECTS).json()["projects"][1]["document_count"] == 1
         with closing(sqlite3.connect(offline / "library.sqlite3")) as db:
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
-            for table in ("images", "placements", "pending_deletions"):
+            for table in ("images", "placements", "pending_deletions", "equation_corrections"):
                 assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
 
@@ -129,3 +134,89 @@ def test_dotnet_host(tmp_path):
                     "/r:System.Security.dll", "/out:" + str(exe), root / "desktop/BackendClient.cs",
                     root / "desktop/tests/BackendSmoke.cs"], check=True)
     subprocess.run([exe, sys.executable, root / "src/desktop.py", tmp_path], check=True, timeout=210)
+
+
+def test_project_cleanup_recovery(offline, monkeypatch):
+    from services import DesktopLibrary
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.launch_token
+        first = client.post(PROJECTS, json={"name": "Math"}).json()["project_id"]
+        job = upload(client, first, "notes.txt", b"algebra", "text/plain")
+        path = offline / "documents" / str(first) / job["file_id"]
+        assert path.exists()
+        with monkeypatch.context() as patch:
+            def locked(*args):
+                raise PermissionError()
+            patch.setattr(DesktopLibrary, "_remove_files", locked)
+            assert client.delete(f"{PROJECTS}/{first}").status_code == 202
+            assert client.post(PROJECTS + "/cleanup/retry").status_code == 409
+        assert not client.get(PROJECTS).json()["projects"]
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.launch_token
+        assert not path.exists()
+        assert not client.get(PROJECTS).json()["projects"]
+        assert client.post(PROJECTS, json={"name": "New"}).json()["project_id"] > first
+
+
+def test_delete_during_import(offline, monkeypatch):
+    from threading import Event
+    started, release = Event(), Event()
+
+    def wait_for_cancel(*args):
+        started.set()
+        assert release.wait(20)
+        return []
+
+    monkeypatch.setattr(TesseractProvider, "recognize", wait_for_cancel)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.launch_token
+        project = client.post(PROJECTS, json={"name": "Pending"}).json()["project_id"]
+        path = f"{PROJECTS}/{project}"
+        job = client.post(f"/api/v1/data/upload/{project}?auto_process=true",
+                          files={"file": ("busy.pdf", pdf_bytes(), "application/pdf")}).json()
+        doc = f"{path}/documents/{job['asset_id']}"
+        try:
+            assert started.wait(15)
+            assert client.delete(doc).status_code == 409
+            assert client.delete(path).status_code == 409
+            cancel = client.post(f"/api/v1/data/jobs/{project}/{job['job_id']}/cancel")
+            assert cancel.json()["status"] == "cancelled"
+        finally:
+            release.set()
+        for _ in range(100):
+            if client.delete(doc).status_code == 204:
+                break
+            time.sleep(0.1)
+        assert not client.get(path + "/documents").json()["documents"]
+        assert client.delete(path).status_code == 204
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer " + app.state.launch_token
+        assert not client.get(PROJECTS).json()["projects"]
+
+
+def test_router_generation(offline, monkeypatch):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from stores.llm.LLMProviderFactory import LLMProviderFactory
+    settings = get_settings()
+    settings.OPENROUTER_API_KEY = "fake-secret"
+    provider = LLMProviderFactory(settings).create("OPENROUTER")
+    assert str(provider.client.base_url) == "https://openrouter.ai/api/v1/"
+    provider.set_generation_model("test/model")
+
+    def respond(**body):
+        assert body["model"] == "test/model"
+        assert len(body["messages"]) == 1
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Answer [1]"))])
+
+    monkeypatch.setattr(provider.client.chat.completions, "create", respond)
+    assert provider.generate_text("Question") == "Answer [1]"
+    for code, label in [(401, "Invalid"), (404, "unavailable"), (429, "Rate limit"), (None, "Network")]:
+        def fail(**body):
+            error = RuntimeError("fake-secret")
+            error.status_code = code
+            raise error
+        monkeypatch.setattr(provider.client.chat.completions, "create", fail)
+        with pytest.raises(HTTPException) as caught:
+            provider.generate_text("Question")
+        assert label in caught.value.detail and "fake-secret" not in caught.value.detail

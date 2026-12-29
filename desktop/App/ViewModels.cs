@@ -81,16 +81,6 @@ namespace AIStudyAssistant
                 return "Reprocess";
             }
         }
-        public string StatusColor
-        {
-            get
-            {
-                if (Status == "Failed") return "#FDE3DD";
-                if (Status == "Review OCR") return "#FFF0D5";
-                if (Active) return "#DEEBFA";
-                return Status == "Indexed" ? "#D9F2E9" : "#EDF2F4";
-            }
-        }
         public string Reason
         {
             get { return job == null || job.error == null ? Status : job.error.Replace('_', ' '); }

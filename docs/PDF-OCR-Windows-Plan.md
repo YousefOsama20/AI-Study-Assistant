@@ -1,4 +1,4 @@
-# AI Study Assistant | PDF OCR and Windows desktop plan
+# Miftah | PDF OCR and Windows desktop plan
 
 ## Target experience
 
@@ -134,7 +134,7 @@ Run [build.ps1](../build.ps1) from the repository root in the Agent Conda enviro
 1. Verify the x64 toolchain, restore pinned Python and NuGet dependencies and run backend tests.
 2. Compile the WPF solution with MSBuild so XAML and resources are included. Run desktop tests for import, progress, cancellation and source navigation. [WPF build process](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/app-development/building-a-wpf-application-wpf)
 3. Bundle Python and the backend as a PyInstaller folder. Include model templates, language profiles, database migrations, native libraries, Tesseract and language data. Test the packaged paths with spaces and Arabic characters. [PyInstaller packaging](https://www.pyinstaller.org/en/stable/operating-mode.html)
-4. Produce `dist/AIStudyAssistant-Portable.zip` with a launchable `AIStudyAssistant.exe` and its runtime folder, plus `dist/AIStudyAssistant-Setup.exe` for a per-user install. Both packages use the same backend. Exclude development credentials, personal PDFs, databases and logs.
+4. Produce `dist/Miftah-Portable.zip` with a launchable `Miftah.exe` and its runtime folder, plus `dist/Miftah-Setup.exe` for a per-user install. Both packages use the same backend. Exclude development credentials, personal PDFs, databases and logs.
 5. Verify redistribution terms for bundled dependencies before publishing, including the PyMuPDF licensing choice. [PyMuPDF licensing](https://pymupdf.readthedocs.io/en/latest/about.html)
 6. Install and run both builds on clean Windows 10 and 11 x64 test machines. Test an upgrade with existing data, a restart during OCR, missing provider credentials and an offline first launch.
 

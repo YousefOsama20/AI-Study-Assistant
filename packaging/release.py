@@ -19,10 +19,10 @@ from smoke import check_install, check_window
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".build/tools"
 SOURCE = ROOT / "packaging"
-APP = ROOT / "desktop/App/bin/Release/AIStudyAssistant.exe"
+APP = ROOT / "desktop/App/bin/Release/Miftah.exe"
 CACHE = ROOT / ".build/pack-cache"
-ZIP = "AIStudyAssistant-Portable.zip"
-SETUP = "AIStudyAssistant-Setup.exe"
+ZIP = "Miftah-Portable.zip"
+SETUP = "Miftah-Setup.exe"
 
 
 def digest(path):
@@ -92,6 +92,13 @@ def stage(frozen, payload):
     shutil.copyfile(APP, payload / APP.name)
     backend = payload / "backend"
     shutil.copytree(frozen, backend)
+    # A direct invocation of the Conda interpreter may lack Library/bin on PATH.
+    conda_bin = Path(sys.prefix) / "Library/bin"
+    if conda_bin.is_dir():
+        for name in ("ffi-8.dll", "libbz2.dll", "libcrypto-3-x64.dll", "libssl-3-x64.dll"):
+            target = backend / "_internal" / name
+            if not target.exists():
+                shutil.copyfile(conda_bin / name, target)
     runtime(backend)
     notices(payload)
     required = ["AIStudyBackend.exe", "_internal/python310.dll", "_internal/sqlite3.dll",

@@ -47,6 +47,7 @@ if __name__ == "__main__":
         page.insert_text((30, 94), "Location of the research lab", fontsize=14)
         banner = art.new_page(width=360, height=92)
         banner.insert_text((10, 54), "The solar lab is in room 482.", fontsize=21)
+        banner.insert_text((10, 81), "2x + 3 = 17", fontsize=20, color=(0.85, 0, 0))
         page.insert_image((30, 120, 390, 212), stream=banner.get_pixmap(matrix=pymupdf.Matrix(3, 3)).tobytes())
         pdf.save(root / "Physics notes.pdf")
     (root / "ملخص.txt").write_text("الموجات والضوء", encoding="utf-8")

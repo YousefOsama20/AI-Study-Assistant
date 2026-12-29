@@ -114,6 +114,32 @@ class TesseractProvider(BaseOCRProvider):
         confidence = re.search(r"^Orientation confidence: ([\d.]+)", output, re.MULTILINE)
         return int(match[1]) if match and confidence and float(confidence[1]) >= 10 else 0
 
+    def retry_equation(self, image, block):
+        """Read a compact red equation from the original pixels without altering the preview."""
+        if image.ndim != 3 or "=" not in block.text or not re.search(r"\d", block.text):
+            return
+        left, top, right, bottom = map(round, block.bounding_box)
+        margin = max(3, (bottom - top) // 3)
+        crop = image[max(0, top-margin):bottom+margin, max(0, left-margin):right+margin]
+        if not crop.size or crop.shape[2] < 3:
+            return
+        blue, green, red = cv2.split(crop[:, :, :3])
+        if (cv2.subtract(red, cv2.max(green, blue)) > 60).sum() < crop.shape[0]:
+            return
+        try:
+            # Normalize glyph scale across different PDF rasterization resolutions.
+            scale = min(64 / green.shape[0], 4096 / green.shape[1])
+            line = cv2.resize(green, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            candidate = self._run(line, [
+                "-l", "eng", "--psm", "7", "-c",
+                "tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-=()./^*",
+            ]).strip()
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return
+        if re.fullmatch(r"[\w.+*/()^-]+=[\w.+*/()^-]+", candidate) and candidate != block.text:
+            block.layout["first_pass"] = block.text
+            block.text = candidate
+
     def recognize(self, image, language):
         """Recognize words from Tesseract TSV output.
 

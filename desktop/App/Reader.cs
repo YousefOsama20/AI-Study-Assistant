@@ -90,6 +90,7 @@ namespace AIStudyAssistant
                 }
             }
             page = data;
+            LoadEquation("");
             PlainPage.Visibility = ShowIf(!item.Pdf);
             PlainPage.Text = item.Pdf ? "" : data.text;
             PlainPage.FlowDirection = Layout.Direction(PlainPage.Text);
@@ -98,7 +99,7 @@ namespace AIStudyAssistant
             PageText.Text = data.text;
             Review.Text = data.needs_ocr_review ? "Review the recognized text against the original." :
                 (data.ocr_blocks != null && data.ocr_blocks.Length > 0 ? "Text recognition complete" : "");
-            Review.Foreground = data.needs_ocr_review ? Brushes.SaddleBrown : (Brush)FindResource("Teal");
+            Review.SetResourceReference(TextBlock.ForegroundProperty, data.needs_ocr_review ? "Danger" : "Teal");
             var images = data.images ?? new Picture[0];
             ImagePanel.Visibility = ShowIf(images.Length > 0);
             changingPage = true;
@@ -146,7 +147,7 @@ namespace AIStudyAssistant
                 content.Children.Add(new TextBlock { Text = "Page " + i, HorizontalAlignment = HorizontalAlignment.Center });
                 var button = new Button { Tag = i, Margin = new Thickness(0,4,0,4), Padding = new Thickness(5),
                     Content = content, BorderThickness = new Thickness(2) };
-                if (current == i) button.BorderBrush = (Brush)FindResource("Teal");
+                if (current == i) button.SetResourceReference(Button.BorderBrushProperty, "Teal");
                 button.Click += (s,e) => Move((int)((Button)s).Tag);
                 Thumbnails.Children.Add(button);
                 if (current == i) button.Loaded += (s,e) => ((Button)s).BringIntoView();
@@ -245,6 +246,7 @@ namespace AIStudyAssistant
         {
             var picture = Pictures.SelectedItem as Picture;
             if (picture == null || page == null) return;
+            LoadEquation(picture.placement_id);
             Draw();
             ImagePreview.Source = null;
             Recognized.Text = String.IsNullOrWhiteSpace(picture.raw_text) ? "No text detected" : picture.raw_text;
@@ -254,6 +256,30 @@ namespace AIStudyAssistant
             var bytes = await Api.Bytes("data/images/" + Id + "/" + Uri.EscapeDataString(book.file_id) + "/" + picture.image_id);
             var bitmap = await Task.Run(() => Decode(bytes, 520));
             if (ticket == generation && picture == Pictures.SelectedItem) ImagePreview.Source = bitmap;
+        }
+
+        void LoadEquation(string key)
+        {
+            string saved;
+            Equation.Text = page.corrections != null && page.corrections.TryGetValue(key, out saved) ? saved : "";
+        }
+
+        async void SaveEquation(object sender, RoutedEventArgs e)
+        {
+            var picture = Pictures.SelectedItem as Picture;
+            var source = page;
+            string key = picture == null ? "" : picture.placement_id;
+            string value = Equation.Text.Trim();
+            await Guard(async () => {
+                var result = await Api.Post<PageData>(DocPath(book) + "/pages/" + current + "/equation",
+                    new { placement_id = key, corrected = value });
+                if (page != source) return;
+                page.corrections[key] = value;
+                page.text = result.text;
+                NativeOnly.IsChecked = false;
+                PageText.Text = result.text;
+                Notify("Equation saved.");
+            });
         }
 
         void Previous(object sender, RoutedEventArgs e) { Move(current - 1); }
